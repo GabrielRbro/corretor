@@ -39,8 +39,15 @@ public sealed class TypingBuffer
     /// <summary>True se a próxima letra começa uma palavra.</summary>
     public bool AtWordStart => _text.Length == 0 || char.IsWhiteSpace(_text[^1]);
 
+    // O app confirmou que não há nada grudado antes do que começamos a ver
+    private bool _startConfirmed;
+
+    /// <summary>A palavra que está sendo digitada foi vista desde a primeira letra.</summary>
+    public void ConfirmStart() => _startConfirmed = true;
+
     public void Reset()
     {
+        _startConfirmed = false;
         _dropped += _text.Length + 1;
         _text.Clear();
     }
@@ -107,7 +114,7 @@ public sealed class TypingBuffer
         {
             if (_text.Length == 0 || !char.IsLetter(_text[^1])) return null;
             var word = WordExtractor.At(_text.ToString(), _text.Length);
-            return word is { } w ? w with { Position = w.Position + _dropped, StartKnown = w.Position > 0 } : null;
+            return word is { } w ? w with { Position = w.Position + _dropped, StartKnown = w.Position > 0 || _startConfirmed } : null;
         }
     }
 
@@ -238,6 +245,7 @@ public sealed class TypingBuffer
         _text.Append(c);
         if (_text.Length <= MaxLength) return;
         _text.Remove(0, MaxLength / 2);
+        _startConfirmed = false;
         _dropped += MaxLength / 2;
     }
 
@@ -251,7 +259,7 @@ public sealed class TypingBuffer
         while (start > 0 && !char.IsWhiteSpace(_text[start - 1])) start--;
         if (start == _text.Length) return [];
 
-        var words = WordExtractor.Extract(_text.ToString(start, _text.Length - start), startKnown: start > 0, _dropped + start)
+        var words = WordExtractor.Extract(_text.ToString(start, _text.Length - start), startKnown: start > 0 || _startConfirmed, _dropped + start)
             .Where(w => w.Position >= _delivered).ToList();
         _delivered = _dropped + _text.Length;
         return words;

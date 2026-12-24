@@ -122,7 +122,7 @@ internal sealed class Corrector(Settings settings, SpellEngine engine, PersonalD
         if (key.Kind == KeyKind.Enter) SettleUndo(); // o buffer vai esquecer a linha
         var words = _buffer.Process(key);
 
-        if (key.Kind == KeyKind.Char && char.IsLower(key.Char)) CapitalizeStart(newWord);
+        if (key.Kind == KeyKind.Char && char.IsLetter(key.Char)) CheckStart(newWord);
         if (words.Count > 0) SettleUndo();
         else if (key.Kind == KeyKind.Char) RevertInsideAddress();
 
@@ -162,8 +162,8 @@ internal sealed class Corrector(Settings settings, SpellEngine engine, PersonalD
         return null;
     }
 
-    /// <summary>Você digitou uma letra minúscula: se ela abre uma frase ou uma linha, vira maiúscula na hora.</summary>
-    private void CapitalizeStart(bool newWord)
+    /// <summary>Você digitou uma letra: se é minúscula e abre uma frase ou uma linha, vira maiúscula na hora.</summary>
+    private void CheckStart(bool newWord)
     {
         long position = _buffer.CurrentPosition;
         // Só na primeira letra da palavra ("(a" também conta), e nunca duas vezes no mesmo lugar:
@@ -172,7 +172,8 @@ internal sealed class Corrector(Settings settings, SpellEngine engine, PersonalD
 
         var start = _buffer.StartOfCurrent;
         // Primeira palavra depois de um clique: pergunta ao app se o campo está vazio ali
-        if (start == StartKind.Unknown && newWord && (settings.CapitalizeSentences || settings.CapitalizeLines)) start = AskStart();
+        if (start == StartKind.Unknown && newWord && (settings.AutoCorrect || settings.CapitalizeSentences || settings.CapitalizeLines || settings.CapitalizeNames))
+            start = AskStart();
 
         if (start == StartKind.Sentence && settings.CapitalizeSentences || start == StartKind.Line && settings.CapitalizeLines)
             Capitalize(new WorkItem.Capitalize(position));
@@ -186,6 +187,7 @@ internal sealed class Corrector(Settings settings, SpellEngine engine, PersonalD
         // A letra que você acabou de digitar pode ou não já estar no texto
         int i = before.Length;
         while (i > 0 && char.IsLetter(before[i - 1])) i--;
+        if (i == 0 || !char.IsLetterOrDigit(before[i - 1])) _buffer.ConfirmStart();
         var start = SentenceStart.At(before, i);
         return start == StartKind.Unknown ? StartKind.Line : start; // nada antes: é o começo do texto
     }

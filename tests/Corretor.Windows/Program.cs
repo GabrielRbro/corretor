@@ -59,7 +59,7 @@ internal static class Program
             });
             Check("recusar várias vezes ensina", "Nao nao nao nao nao ok", () =>
             {
-                for (int i = 0; i < 5; i++) { Type("nao ", 60); Thread.Sleep(500); if (!_form.Invoke(() => _box.Text).EndsWith("nao ")) Press(Keys.Back); Thread.Sleep(200); }
+                for (int i = 0; i < 5; i++) { Type("nao ", 60); Thread.Sleep(500); if (!_form.Invoke(() => _box.Text).EndsWith("nao ", StringComparison.OrdinalIgnoreCase)) Press(Keys.Back); Thread.Sleep(200); }
                 Type("ok", 60);
             });
             Check("desfazer", "A voce ", () => { Type("a voce ", 60); Thread.Sleep(600); Press(Keys.Back); });
