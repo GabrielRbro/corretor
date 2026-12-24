@@ -2,7 +2,7 @@ namespace Corretor.Core;
 
 /// <summary>
 /// As correções que você escolheu: "asm mas 3" quer dizer que três vezes "asm" virou "mas".
-/// "asm asm 1" quer dizer que você desfez a correção automática e quis "asm" mesmo.
+/// "asm asm 1" quer dizer que você desfez a correção automática e deixou "asm" mesmo.
 /// Guarda só esses pares, nunca frases.
 /// </summary>
 public sealed class LearnedCorrections
@@ -44,6 +44,25 @@ public sealed class LearnedCorrections
         lock (_lock)
         {
             _pairs[Key(wrong, right)] = _pairs.GetValueOrDefault(Key(wrong, right)) + 1;
+            Save();
+        }
+    }
+
+    /// <summary>Quantas vezes você já aceitou corrigir esta palavra, para qualquer outra.</summary>
+    public int Accepted(string wrong)
+    {
+        wrong = wrong.ToLowerInvariant();
+        lock (_lock) return _pairs.Where(p => p.Key.Wrong == wrong && p.Key.Right != wrong).Sum(p => p.Value);
+    }
+
+    public void Decrease(string wrong, string right)
+    {
+        lock (_lock)
+        {
+            int count = _pairs.GetValueOrDefault(Key(wrong, right));
+            if (count == 0) return;
+            if (count == 1) _pairs.Remove(Key(wrong, right));
+            else _pairs[Key(wrong, right)] = count - 1;
             Save();
         }
     }

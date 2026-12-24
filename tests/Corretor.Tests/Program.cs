@@ -35,17 +35,23 @@ string Type(string keys)
 Equal("espaço fecha a palavra", "?ola mundo", Type("ola mundo "));
 Equal("palavra aberta não sai", "?ola", Type("ola mun"));
 Equal("enter e tab fecham", "?um dois tres", Type("um\ndois\ttres\n"));
+Equal("pontuação fecha na hora", "?um dois tres quatro cinco", Type("um, \"dois\" (tres) quatro; cinco."));
+Equal("não repete no espaço", "?um dois", Type("um. dois, "));
+Equal("apagar a pontuação entrega de novo", "?um ?um", Type("um,<,"));
+Equal("mudou depois da pontuação", "?ca ?casa", Type("ca,<sa,"));
+Equal("hífen e apóstrofo não fecham", "?guarda-chuva", Type("guarda-chuva d'agua"));
 Equal("pontuação sai", "?ola tudo bem", Type("ola, (tudo) bem?! "));
 Equal("backspace na palavra", "?casa", Type("caza<<sa "));
 Equal("backspace volta à palavra anterior", "?eu caza casa", Type("eu caza <<<sa "));
 Equal("clique perde o contexto", "?um ?tres quatro", Type("um dois|tres quatro "));
 Equal("backspace além do início", "?bc", Type("a<<<bc "));
 Equal("hífen e apóstrofo", "?guarda-chuva d'água don't", Type("guarda-chuva d'água don´t "));
-Equal("ignora técnico", "?veja", Type("veja google.com a@b.com C:\\pasta/x abc123 foo_bar std::map "));
+// "google" e "std" fecham no ponto e nos dois-pontos; o que vem depois já é reconhecido como técnico
+Equal("ignora técnico", "?veja google std", Type("veja google.com a@b.com C:\\pasta/x abc123 foo_bar std::map "));
 Equal("ignora siglas", "?uso", Type("uso HTML "));
 Equal("barra fecha a palavra", "?um inteligente", Type("um inteligente/"));
 Equal("barra separa duas palavras", "?um inteligente automatico fim", Type("um inteligente/automatico fim "));
-Equal("barra técnica", "?veja", Type("veja /ajuda https://site a/b/c/d "));
+Equal("barra técnica", "?veja https", Type("veja /ajuda https://site a/b/c/d "));
 
 string Before(string text) { int at = text.LastIndexOf(' ') + 1; return string.Join(" ", WordExtractor.Previous(text, at, 3)); }
 Equal("três anteriores", "casas duas as", Before("eu vi as duas casas bonits"));
@@ -277,6 +283,8 @@ personal.Add("Supabase"); personal.Add("MDA");
 foreach (string pair in "gabriel:Gabriel canadá:Canadá whatsapp:WhatsApp supabase:Supabase mda:MDA londres:Londres Gabriel: rosa: ali: casa: mark: vitória: flurbo: los: will: brasil:Brasil maria:Maria joão:João curitiba:Curitiba porto: pato: mano: janeiro: português:".Split(' '))
     Equal($"nome {pair}", pair.Split(':')[1], engine.NameCase(pair.Split(':')[0]) ?? "");
 engine.Refuse("londres");
+Equal("nome recusado uma vez", "Londres", engine.NameCase("londres") ?? "");
+engine.Refuse("londres"); engine.Refuse("londres");
 Equal("nome recusado", "", engine.NameCase("londres") ?? "");
 Equal("erro em começo de frase", "Quando True", engine.FindMistake("Qaundo", [], 3, startsSentence: true) is { } atStart ? $"{atStart.Suggestions[0]} {atStart.IsSure}" : "nada");
 Equal("curitiba está certo", "True", (engine.FindMistake("curitiba") is null).ToString());
@@ -289,10 +297,18 @@ First("asm", "mas"); First("nãoi", "não"); First("qundpo", "quando");
 // Correção automática: só com certeza
 foreach (string sure in "joao pao canada voce nao ja tambem ta VocÊ qaundo concerteza".Split(' ')) Equal($"certeza em {sure}", "True", engine.FindMistake(sure)?.IsSure.ToString() ?? "nem apontou");
 foreach (string unsure in "bonits asm zapzorp".Split(' ')) Equal($"dúvida em {unsure}", "False", engine.FindMistake(unsure)?.IsSure.ToString() ?? "nem apontou");
-engine.Refuse("voce");
-Equal("desfez uma vez: só sugere", "False", engine.FindMistake("voce")?.IsSure.ToString() ?? "nem apontou");
-engine.Refuse("voce");
-Equal("desfez duas vezes: aceita", "True", (engine.FindMistake("voce") is null).ToString());
+string State(string word) => engine.FindMistake(word) is { } m ? (m.IsSure ? "corrige" : "sugere") : "ignora";
+string Refuse(string word, int times) { for (int i = 0; i < times; i++) engine.Refuse(word); return State(word); }
+Equal("2 recusas: ainda corrige", "corrige", Refuse("voce", 2));
+Equal("3 recusas: só sugere", "sugere", Refuse("voce", 1));
+engine.Keep("voce");
+Equal("deixou passar: volta a corrigir", "corrige", State("voce"));
+Equal("6 recusas: ignora", "ignora", Refuse("voce", 4));
+for (int i = 0; i < 7; i++) engine.Learn("nao", "não");
+Equal("aceita 7 vezes: 5 recusas não bastam", "corrige", Refuse("nao", 5));
+Equal("aceita 7 vezes: 6 bastam", "sugere", Refuse("nao", 1));
+engine.ForgetRefusals("nao"); engine.ForgetRefusals("voce");
+Equal("esquece recusas", "corrige corrige", $"{State("nao")} {State("voce")}");
 
 engine.UseEnglish = false;
 Equal("inglês desligado", "False True", $"{engine.Check("friendship")} {engine.Check("amizade")}");

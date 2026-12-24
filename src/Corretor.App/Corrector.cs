@@ -21,6 +21,8 @@ internal sealed class Corrector(Settings settings, SpellEngine engine, PersonalD
     private InputHook _hook = null!;
     private long _sequence; // última tecla que já entrou no buffer
     private (TypedWord Word, string Original)? _undo;
+    // Desfeita, mas ainda não sabemos se foi recusa ou só um Backspace: depende do que você fizer em seguida
+    private TypedWord? _undone;
     private long _capitalized = -1; // onde pusemos a última maiúscula de começo de frase
     private long _lastKey = Environment.TickCount64;
 
@@ -77,6 +79,8 @@ internal sealed class Corrector(Settings settings, SpellEngine engine, PersonalD
                 case WorkItem.Undo: Undo(); break;
                 case WorkItem.AddWord add when _current?.Id == add.PopupId:
                     personal.Add(_current!.Word.Text);
+                    engine.ForgetRefusals(_current.Word.Text);
+                    _undone = null;
                     HidePopup();
                     break;
                 case WorkItem.Dismiss: HidePopup(); break;
@@ -114,10 +118,13 @@ internal sealed class Corrector(Settings settings, SpellEngine engine, PersonalD
         }
 
         bool newWord = _buffer.AtWordStart;
-        bool returning = key.Kind == KeyKind.Backspace && _buffer.AtWordStart;
+        bool returning = key.Kind == KeyKind.Backspace && !_buffer.EndsInLetter;
+        if (key.Kind == KeyKind.Enter) SettleUndo(); // o buffer vai esquecer a linha
         var words = _buffer.Process(key);
 
         if (key.Kind == KeyKind.Char && char.IsLower(key.Char)) CapitalizeStart(newWord);
+        if (words.Count > 0) SettleUndo();
+        else if (key.Kind == KeyKind.Char) RevertInsideAddress();
 
         // Mudou a palavra ou começou a próxima: a sugestão ficou para trás
         if (_current is { } shown && (shown.Touched || !_buffer.IsLast(shown.Word))) HidePopup();
@@ -151,7 +158,7 @@ internal sealed class Corrector(Settings settings, SpellEngine engine, PersonalD
     {
         foreach (string name in SpellEngine.Compounds)
             if (name.EndsWith(word.Text, StringComparison.OrdinalIgnoreCase) && _buffer.Phrase(word, name) is { } typed
-                && typed.Text != name && !engine.WasRefused(typed.Text)) return (typed, name);
+                && typed.Text != name && engine.ResistanceOf(typed.Text) == Resistance.None) return (typed, name);
         return null;
     }
 
@@ -202,12 +209,21 @@ internal sealed class Corrector(Settings settings, SpellEngine engine, PersonalD
     private void Touch()
     {
         if (Paused || Native.GetForegroundWindow() != _window || !_guard.CanRead(_window)) return;
-        if (_reader.Read(_window) is not { } at || WordExtractor.At(at.Text, at.Caret) is not { } word) return;
+        if (_reader.Read(_window) is not { } at || TouchedWord(at) is not { } word) return;
 
         var previous = WordExtractor.Previous(at.Text, (int)word.Position, PortugueseContext.Words);
         bool startsSentence = SentenceStart.At(at.Text, (int)word.Position) != StartKind.None;
         if (engine.FindMistake(word.Text, previous, MaxSuggestions, startsSentence) is { } mistake && _queue.Count == 0)
             Show(word, mistake.Suggestions, touched: true);
+    }
+
+    /// <summary>A palavra em que o cursor encostou ou a que está selecionada, se for uma só.</summary>
+    private static TypedWord? TouchedWord(CaretTextReader.Snapshot at)
+    {
+        if (at.Selected == 0) return WordExtractor.At(at.Text, at.Caret);
+        string selected = at.Text.Substring(at.Caret, at.Selected);
+        int start = at.Caret + selected.Length - selected.TrimStart().Length;
+        return WordExtractor.At(at.Text, start) is { } word && word.Position == start && word.Text.Length == selected.Trim().Length ? word : null;
     }
 
     private void Show(TypedWord word, IReadOnlyList<string> suggestions, bool touched)
@@ -249,19 +265,57 @@ internal sealed class Corrector(Settings settings, SpellEngine engine, PersonalD
 
     private void Undo()
     {
-        if (_undo is not { } undo) return;
+        if (_undo is not { } undo || !Revert(undo)) return;
+        _undone = undo.Word with { Text = undo.Original };
+        // Se era isso mesmo que você queria escrever, é a hora de ensinar
+        Show(_undone.Value, [undo.Word.Text], touched: false);
+    }
+
+    private bool Revert((TypedWord Word, string Original) undo)
+    {
         _undo = null;
-        if (_buffer.Plan(undo.Word, undo.Original, keepSpace: true) is not { } edit || !_hook.TryType(edit, _sequence)) return;
+        if (_buffer.Plan(undo.Word, undo.Original, keepSpace: true) is not { } edit || !_hook.TryType(edit, _sequence)) return false;
         _buffer.Commit(undo.Word, undo.Original, keepSpace: true);
         _justCorrected = undo.Word with { Text = undo.Original };
-        engine.Refuse(undo.Original);
+        return true;
+    }
+
+    /// <summary>
+    /// Você já terminou outra palavra: agora dá para saber o que achou da última correção automática.
+    /// Se desfez e deixou como estava, é uma recusa. Se deixou a correção, desconta uma recusa antiga.
+    /// </summary>
+    private void SettleUndo()
+    {
+        if (_undone is { } undone && _buffer.Contains(undone)) engine.Refuse(undone.Text);
+        else if (_undo is { } undo && _buffer.Contains(undo.Word)) engine.Keep(undo.Original);
+        (_undone, _undo) = (null, null);
+    }
+
+    /// <summary>
+    /// "nao." foi corrigido no ponto, mas depois veio "txt": era nome de arquivo, site ou e-mail. Volta como estava.
+    /// </summary>
+    private void RevertInsideAddress()
+    {
+        if (_undo is { } undo && _buffer.From(undo.Word) is var text && text.Length == undo.Word.Text.Length + 2
+            && text[^2] is '.' or ':' or '/' && char.IsLetterOrDigit(text[^1])) Revert(undo);
     }
 
     private void ApplyTouched(TypedWord word, string replacement)
     {
         // Confere de novo: o texto pode ter mudado enquanto a janela estava aberta
         if (Native.GetForegroundWindow() != _window || _reader.Read(_window) is not { } at
-            || WordExtractor.At(at.Text, at.Caret) is not { } now || now.Text != word.Text) return;
+            || TouchedWord(at) is not { } now || now.Text != word.Text) return;
+
+        if (at.Selected > 0)
+        {
+            // Escrever por cima troca a seleção; o que mais estava nela (o espaço do duplo clique) volta junto
+            string selected = at.Text.Substring(at.Caret, at.Selected);
+            int from = (int)now.Position - at.Caret;
+            if (_hook.TryType(new Edit(0, selected[..from] + replacement + selected[(from + now.Text.Length)..]), _sequence))
+                engine.Learn(word.Text, replacement);
+            _buffer.Reset();
+            return;
+        }
 
         string original = at.Text.Substring((int)now.Position, now.Text.Length);
         if (TypingBuffer.Difference(original, replacement) is not { } edit) return;

@@ -181,7 +181,7 @@ internal sealed class InputHook(PopupState popup, Action<WorkItem> post)
 
     private nint OnMouse(int code, nint wParam, nint lParam)
     {
-        if (code >= 0 && wParam is Native.WM_LBUTTONDOWN or Native.WM_RBUTTONDOWN or Native.WM_MBUTTONDOWN)
+        if (code >= 0 && wParam is Native.WM_LBUTTONDOWN or Native.WM_LBUTTONUP or Native.WM_RBUTTONDOWN or Native.WM_MBUTTONDOWN)
         {
             // Um clique pode mover o cursor de texto para qualquer lugar, a não ser que seja na nossa janela
             var mouse = Marshal.PtrToStructure<Native.MSLLHOOKSTRUCT>(lParam);
@@ -189,7 +189,8 @@ internal sealed class InputHook(PopupState popup, Action<WorkItem> post)
             {
                 _translator.Reset();
                 _smartSpace = _canUndo = false;
-                var kind = wParam == Native.WM_LBUTTONDOWN ? KeyKind.Move : KeyKind.Break;
+                // Soltar também conta: é quando uma seleção arrastada termina
+                var kind = wParam is Native.WM_LBUTTONDOWN or Native.WM_LBUTTONUP ? KeyKind.Move : KeyKind.Break;
                 PostKey(new KeyInput(kind), Native.GetForegroundWindow());
             }
         }

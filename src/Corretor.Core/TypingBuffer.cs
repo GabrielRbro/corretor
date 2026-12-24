@@ -28,6 +28,14 @@ public sealed class TypingBuffer
     // uma palavra de antes de um clique nunca é confundida com uma de depois.
     private long _dropped;
 
+    // Até onde as palavras já foram entregues: em "voce, " a vírgula entrega e o espaço não repete
+    private long _delivered;
+
+    // Fecham a palavra na hora. Ficam de fora o hífen e o apóstrofo, que podem estar no meio dela (d'água).
+    private const string Closers = ",.;:!?…\"“”«»()[]{}/";
+
+    public bool EndsInLetter => _text.Length > 0 && char.IsLetter(_text[^1]);
+
     /// <summary>True se a próxima letra começa uma palavra.</summary>
     public bool AtWordStart => _text.Length == 0 || char.IsWhiteSpace(_text[^1]);
 
@@ -142,6 +150,7 @@ public sealed class TypingBuffer
         string after = After(word, index, replacement, keepSpace);
         _text.Length = index;
         _text.Append(after);
+        _delivered = Math.Max(_delivered, _dropped + index + replacement.Length);
     }
 
     private string After(TypedWord word, int index, string replacement, bool keepSpace)
@@ -194,6 +203,7 @@ public sealed class TypingBuffer
                 // o espaço, arrumar a palavra anterior e ela é verificada de novo.
                 if (_text.Length > 1 && char.IsSurrogatePair(_text[^2], _text[^1])) _text.Length -= 2;
                 else if (_text.Length > 0) _text.Length--;
+                _delivered = Math.Min(_delivered, _dropped + WordStart); // a palavra pode mudar: entrega de novo
                 return [];
 
             case KeyKind.Enter or KeyKind.Tab:
@@ -212,11 +222,10 @@ public sealed class TypingBuffer
                     Append(key.Char);
                     return words;
                 }
-                if (key.Char == '/')
+                if (Closers.Contains(key.Char))
                 {
-                    // "inteligente/automatico": a barra fecha a primeira palavra; a segunda fecha no espaço
-                    var words = _text.Length > 0 && char.IsLetter(_text[^1]) ? CloseChunk() : [];
-                    Append('/');
+                    var words = EndsInLetter ? CloseChunk() : [];
+                    Append(key.Char);
                     return words;
                 }
                 Append(key.Char);
@@ -233,8 +242,8 @@ public sealed class TypingBuffer
     }
 
     /// <summary>
-    /// Pega o trecho desde o último espaço. Só decidimos aqui, e não na pontuação,
-    /// porque em "google." ainda não dá para saber se vem um espaço ou "com".
+    /// As palavras novas desde o último espaço. Olha o trecho inteiro, e não só a última palavra,
+    /// para reconhecer URLs, e-mails e código.
     /// </summary>
     private List<TypedWord> CloseChunk()
     {
@@ -242,10 +251,9 @@ public sealed class TypingBuffer
         while (start > 0 && !char.IsWhiteSpace(_text[start - 1])) start--;
         if (start == _text.Length) return [];
 
-        string chunk = _text.ToString(start, _text.Length - start);
-        int slash = chunk.LastIndexOf('/');
-        var words = WordExtractor.Extract(chunk, startKnown: start > 0, _dropped + start);
-        // O que vem antes da barra já saiu quando ela foi digitada
-        return slash < 0 ? words : words.Where(w => w.Position > _dropped + start + slash).ToList();
+        var words = WordExtractor.Extract(_text.ToString(start, _text.Length - start), startKnown: start > 0, _dropped + start)
+            .Where(w => w.Position >= _delivered).ToList();
+        _delivered = _dropped + _text.Length;
+        return words;
     }
 }

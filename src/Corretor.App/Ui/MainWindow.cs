@@ -216,7 +216,12 @@ internal sealed class MainWindow : Form
     {
         var list = new ItemList<LearnedCorrections.Pair>(_theme, "Correções aprendidas", "Nada ainda. Ele aprende quando você aceita uma sugestão.", p =>
             p.Wrong == p.Right
-                ? ($"{p.Wrong}  →  deixar como está", p.Count >= 2 ? "não aponta mais" : "não corrige sozinho")
+                ? ($"{p.Wrong}  →  deixar como está", _app.Engine.ResistanceOf(p.Wrong) switch
+                {
+                    Resistance.Ignore => "não aponta mais",
+                    Resistance.OnlySuggest => "só sugere",
+                    _ => $"desfeita {p.Count} de {_app.Engine.RefusalsOf(p.Wrong).ToSuggest} vezes",
+                })
                 : ($"{p.Wrong}  →  {p.Right}", p.Count == 1 ? "1 vez" : $"{p.Count} vezes"));
         var field = Field("Buscar");
         field.TextChanged += (_, _) => Refresh();
@@ -235,7 +240,7 @@ internal sealed class MainWindow : Form
         var search = new Panel { Dock = DockStyle.Top, Height = Px(46), BackColor = _theme.Back };
         field.Dock = DockStyle.Top;
         search.Controls.Add(field);
-        Stack("O que ele aprendeu", Note("Ele guarda só o par errado e certo, nunca as suas frases. O que você mais escolhe aparece primeiro."),
+        Stack("O que ele aprendeu", Note("Ele guarda só o par errado e certo, nunca as frases. Se você desfizer a mesma correção várias vezes, ele passa a só sugerir e depois para de apontar."),
             search, list, Buttons(forget, all));
         Refresh();
     }

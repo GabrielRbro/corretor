@@ -37,8 +37,8 @@ internal sealed class KeyTranslator
 
         bool ctrl = Down(VK_CONTROL), alt = Down(VK_MENU);
 
-        // Setas, Home, End, Page Up e Down (com Ctrl também). Com Shift é seleção de texto.
-        if (vk is >= 0x21 and <= 0x28 && !alt && !Down(VK_SHIFT))
+        // Setas, Home, End, Page Up e Down, com Ctrl (por palavra) e Shift (selecionando) também
+        if (vk is >= 0x21 and <= 0x28 && !alt)
         {
             _composer.Reset();
             return [new KeyInput(KeyKind.Move)];

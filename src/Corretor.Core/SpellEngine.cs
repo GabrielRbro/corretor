@@ -4,6 +4,9 @@ namespace Corretor.Core;
 
 public enum Language { Portuguese, English }
 
+/// <summary>O que suas recusas já mudaram para uma palavra.</summary>
+public enum Resistance { None, OnlySuggest, Ignore }
+
 /// <param name="Suggestions">Da melhor para a pior; pode estar vazia.</param>
 /// <param name="IsSure">A primeira é tão mais provável que dá para corrigir sem perguntar.</param>
 public sealed record Mistake(IReadOnlyList<string> Suggestions, bool IsSure);
@@ -73,11 +76,11 @@ public sealed class SpellEngine
             return FindAtStart(word, previous, max);
         if (_personal.Contains(word)) return null;
 
-        // Quantas vezes você desfez a correção automática desta palavra
-        int refused = _learned.Count(word, word);
-        if (refused >= 2) return null;
+        var resistance = ResistanceOf(word);
+        if (resistance == Resistance.Ignore) return null;
+        bool mayAutoCorrect = resistance == Resistance.None;
 
-        if (HasStrayCapital(word)) return FixCapitals(word) is { } right ? new([right], refused == 0 && word.Length >= 3 && IsCommon(right.ToLowerInvariant())) : null;
+        if (HasStrayCapital(word)) return FixCapitals(word) is { } right ? new([right], mayAutoCorrect && word.Length >= 3 && IsCommon(right.ToLowerInvariant())) : null;
 
         if (Check(word))
         {
@@ -90,7 +93,7 @@ public sealed class SpellEngine
         if (Pt(word) || En(word))
         {
             var accented = Suggest(word);
-            return new(accented, refused == 0 && char.IsLower(word[0]) && (IsCommon(accented[0]) || NameCase(accented[0]) is not null));
+            return new(accented, mayAutoCorrect && char.IsLower(word[0]) && (IsCommon(accented[0]) || NameCase(accented[0]) is not null));
         }
 
         var ranked = Rank(word, previous);
@@ -101,7 +104,7 @@ public sealed class SpellEngine
         double cost = best is null ? double.MaxValue : EditCost.Between(word, best);
         if (capitalized && cost > 0.5) return null;
 
-        return new(ranked.Take(max).Select(r => r.Word).ToList(), refused == 0 && IsSure());
+        return new(ranked.Take(max).Select(r => r.Word).ToList(), mayAutoCorrect && IsSure());
 
         bool IsSure()
         {
@@ -139,7 +142,7 @@ public sealed class SpellEngine
     /// <returns>Null se não é nome, já tem maiúscula ou você desfez essa correção antes.</returns>
     public string? NameCase(string word)
     {
-        if (word.Any(char.IsUpper) || _learned.Count(word, word) > 0) return null;
+        if (word.Any(char.IsUpper) || ResistanceOf(word) != Resistance.None) return null;
 
         // Suas palavras valem como você escreveu: "MDA", "Supabase"
         if (_personal.Find(word) is { } own) return own.Any(char.IsUpper) ? own : null;
@@ -315,14 +318,35 @@ public sealed class SpellEngine
     /// <summary>Avisa que você trocou uma pela outra, para acertar de primeira na próxima vez.</summary>
     public void Learn(string wrong, string right)
     {
+        Keep(wrong);
         // Correções de contexto ("ta" por "tá") não: elas já são a única sugestão
         if (!Pt(wrong) && !En(wrong)) _learned.Add(wrong, right);
     }
 
-    public bool WasRefused(string word) => _learned.Count(word, word) > 0;
+    // Desfazer uma vez pode ser engano. Ele só cede depois de várias recusas, e cede em dois passos.
+    private const int RefusalsToSuggest = 3, RefusalsToIgnore = 6;
 
-    /// <summary>Você desfez uma correção automática. Na segunda vez, a palavra deixa de ser apontada.</summary>
+    /// <summary>Quantas recusas ainda faltam para ele parar de corrigir esta palavra sozinho, e quantas para parar de apontá-la.</summary>
+    public (int Refused, int ToSuggest, int ToIgnore) RefusalsOf(string word)
+    {
+        // Quem já aceitou a correção várias vezes provavelmente desfez sem querer: precisa de mais recusas
+        int extra = Math.Min(_learned.Accepted(word), 3);
+        return (_learned.Count(word, word), RefusalsToSuggest + extra, RefusalsToIgnore + extra);
+    }
+
+    public Resistance ResistanceOf(string word)
+    {
+        var (refused, toSuggest, toIgnore) = RefusalsOf(word);
+        return refused >= toIgnore ? Resistance.Ignore : refused >= toSuggest ? Resistance.OnlySuggest : Resistance.None;
+    }
+
+    /// <summary>Você desfez a correção automática e deixou a palavra como estava.</summary>
     public void Refuse(string word) => _learned.Add(word, word);
+
+    public void ForgetRefusals(string word) => _learned.Remove(_learned.All.Where(p => p.Wrong == p.Right && p.Wrong == word.ToLowerInvariant()));
+
+    /// <summary>Você deixou a correção passar: desconta uma recusa antiga.</summary>
+    public void Keep(string word) => _learned.Decrease(word, word);
 
     private static double RarityCost(FrequencyList list, string word) =>
         list.Rarity(word) is { } rarity ? rarity * RarityWeight : NotInList;

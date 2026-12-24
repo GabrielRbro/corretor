@@ -27,8 +27,8 @@ errada, as sugestões aparecem ao lado do cursor.
 A correção deixa o cursor colado na palavra. Se a próxima tecla for uma letra, entra um espaço sozinho;
 se for vírgula, ponto ou espaço, não.
 
-Deixou um erro para trás? Clique na palavra, volte nela com as setas ou apague até encostar nela,
-e a sugestão aparece de novo.
+Deixou um erro para trás? Clique na palavra, selecione, volte nela com as setas ou apague até encostar nela,
+e a sugestão aparece de novo, com a opção de adicionar ao dicionário.
 
 Esses atalhos só são capturados enquanto a sugestão está na tela.
 
@@ -42,7 +42,9 @@ Esses atalhos só são capturados enquanto a sugestão está na tela.
 - **Atualizações:** versão, consulta e novidades.
 
 Em "Corrigir sozinho", ele só mexe quando tem certeza; na dúvida, continua sugerindo. `Backspace` logo depois
-desfaz. Na segunda vez que você desfaz a mesma palavra, ele para de apontá-la.
+desfaz e mostra a opção de adicionar a palavra ao dicionário. Uma recusa sozinha não muda nada: são precisas
+3 para ele passar a só sugerir e 6 para parar de apontar (até 3 a mais se você já tinha aceitado a correção
+antes). Cada vez que você deixa a correção passar, uma recusa é descontada.
 
 Tudo fica em `%APPDATA%\Corretor`.
 
@@ -77,7 +79,7 @@ Quem roda com `dotnet run` não recebe atualizações.
 2. `KeyTranslator`: descobre que caractere ela produz no seu layout. `DeadKeyComposer` junta os acentos.
 3. Uma fila leva a tecla para outra thread, para nunca atrasar a digitação.
 4. `FocusGuard`: descarta se for campo de senha ou app excluído.
-5. `TypingBuffer`: junta as teclas. Espaço, Enter ou Tab fecham a palavra.
+5. `TypingBuffer`: junta as teclas. Espaço, pontuação, Enter ou Tab fecham a palavra.
 6. `WordExtractor`: tira a pontuação e ignora URLs, e-mails, código e siglas.
 7. `SpellEngine`: verifica no seu dicionário, no português e no inglês. Para ordenar as sugestões, soma:
    - o tipo de erro (`EditCost`): acento esquecido custa pouco, tecla vizinha um pouco mais, letra nada a ver muito;

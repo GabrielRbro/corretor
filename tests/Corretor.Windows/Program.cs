@@ -43,6 +43,25 @@ internal static class Program
                 Check($"automático, {delay} ms por tecla", expected, () => Type(typed, delay));
             Check("linhas novas", "Oi\r\nTudo bem\r\n- Comprar pão ", () => Type("oi\ntudo bem\n- comprar pao ", 60));
             Check("apagar mantém minúscula", "oi", () => { Type("o", 60); Thread.Sleep(400); Press(Keys.Back); Type("oi", 60); });
+            Check("corrige na pontuação", "Você, \"não\" (também)! São.", () => Type("voce, \"nao\" (tambem)! sao.", 60));
+            Check("ponto no meio de um nome de arquivo", "A nao.txt ", () => Type("a nao.txt ", 60));
+            Check("desfazer uma vez não ensina", "A nao sei. Não, não ", () => { Type("a nao ", 60); Thread.Sleep(500); Press(Keys.Back); Type("sei. nao, nao ", 60); });
+            Check("apagar não é recusar", "A não ", () =>
+            {
+                for (int i = 0; i < 4; i++)
+                {
+                    if (i == 0) Type("a ", 60);
+                    Type("nao ", 60);
+                    Thread.Sleep(500);
+                    if (i == 3) break;
+                    for (int j = 0; j < 5; j++) Press(Keys.Back); // o primeiro desfaz, os outros apagam
+                }
+            });
+            Check("recusar várias vezes ensina", "Nao nao nao nao nao ok", () =>
+            {
+                for (int i = 0; i < 5; i++) { Type("nao ", 60); Thread.Sleep(500); if (!_form.Invoke(() => _box.Text).EndsWith("nao ")) Press(Keys.Back); Thread.Sleep(200); }
+                Type("ok", 60);
+            });
             Check("desfazer", "A voce ", () => { Type("a voce ", 60); Thread.Sleep(600); Press(Keys.Back); });
         }
 
@@ -58,6 +77,23 @@ internal static class Program
                 Thread.Sleep(1200);
                 Press(Keys.D1, Keys.ControlKey);
             });
+
+            Check("selecionar com o teclado", "eu quando vou", () =>
+            {
+                Type("eu qundpo vou", 60);
+                for (int i = 0; i < 4; i++) Press(Keys.Left);
+                Press(Keys.Left, Keys.ControlKey, Keys.ShiftKey);
+                Thread.Sleep(1200);
+                Press(Keys.D1, Keys.ControlKey);
+            });
+            Check("duplo clique e adicionar ao dicionário", "eu flurbo vou", () =>
+            {
+                Type("eu flurbo vou", 60);
+                DoubleClick(5);
+                Thread.Sleep(1200);
+                Press(Keys.D0, Keys.ControlKey);
+            });
+            if (!File.ReadAllText(Path.Combine(Data, "dicionario.txt")).Contains("flurbo")) { _failures++; Console.WriteLine("FALHOU  flurbo não foi para o dicionário"); }
 
             // ABNT2, com teclas de acento de verdade
             SetLayout("00010416");
@@ -111,6 +147,16 @@ internal static class Program
         if (!ok) _failures++;
         Console.WriteLine(ok ? $"ok      {name}" : $"FALHOU  {name}\n   esperado: {Show(expected)}\n   obtido:   {Show(actual)}");
         Press(Keys.Escape);
+    }
+
+    private static void DoubleClick(int character)
+    {
+        _form.Invoke(() =>
+        {
+            var p = _box.PointToScreen(_box.GetPositionFromCharIndex(character));
+            SetCursorPos(p.X + 2, p.Y + 8);
+        });
+        for (int i = 0; i < 2; i++) { mouse_event(2, 0, 0, 0, 0); mouse_event(4, 0, 0, 0, 0); Thread.Sleep(60); }
     }
 
     private static string Show(string s) => $"[{s.Replace("\r\n", "⏎").Replace("\t", "⇥")}]";
