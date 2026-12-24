@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Toda a lógica que não depende do Windows. Por isso dá para testar sem hook nem teclado. -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="WeCantSpell.Hunspell" Version="7.0.1" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="../../dicionarios/*" LinkBase="dicionarios" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

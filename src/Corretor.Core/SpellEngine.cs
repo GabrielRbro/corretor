@@ -1,0 +1,335 @@
+using WeCantSpell.Hunspell;
+
+namespace Corretor.Core;
+
+public enum Language { Portuguese, English }
+
+/// <summary>
+/// Decide o que está errado e o que sugerir. Os dicionários (Hunspell) dizem se a palavra existe;
+/// a ordem das sugestões vem do tipo de erro, de quão comum é cada palavra e do que você já escolheu.
+/// </summary>
+public sealed class SpellEngine
+{
+    // Quanto pesa a palavra ser rara. Com 0,08, a diferença entre a mais comum e a mais rara
+    // vale quase uma letra errada.
+    private const double RarityWeight = 0.08;
+    private const double MaxTypoRarity = 7; // umas 6 mil palavras mais comuns
+    private const double OtherLanguage = 0.35, Name = 0.4, NotInList = 1.2;
+
+    private readonly WordList _pt, _en;
+    private readonly FrequencyList _ptWords, _enWords;
+    private readonly PersonalDictionary _personal;
+    private readonly LearnedCorrections _learned;
+    private readonly PortugueseContext _context;
+
+    // Negativo = você está escrevendo em inglês; positivo = português.
+    // As palavras antigas vão perdendo peso, então ele acompanha quando você troca.
+    private double _languageScore = 1;
+
+    private SpellEngine(WordList pt, WordList en, FrequencyList ptWords, FrequencyList enWords,
+        PersonalDictionary personal, LearnedCorrections learned, PortugueseContext context) =>
+        (_pt, _en, _ptWords, _enWords, _personal, _learned, _context) = (pt, en, ptWords, enWords, personal, learned, context);
+
+    public static SpellEngine Load(string folder, PersonalDictionary personal, LearnedCorrections learned)
+    {
+        var pt = Task.Run(() => WordList.CreateFromFiles(Path.Combine(folder, "pt_BR.dic")));
+        var en = Task.Run(() => WordList.CreateFromFiles(Path.Combine(folder, "en_US.dic")));
+        var ptWords = Task.Run(() => new FrequencyList(Path.Combine(folder, "frequencia_pt.txt")));
+        var enWords = Task.Run(() => new FrequencyList(Path.Combine(folder, "frequencia_en.txt")));
+        var context = Task.Run(() => new PortugueseContext(folder));
+        Task.WaitAll(pt, en, ptWords, enWords, context);
+        return new SpellEngine(pt.Result, en.Result, ptWords.Result, enWords.Result, personal, learned, context.Result);
+    }
+
+    public Language CurrentLanguage => _languageScore >= 0 ? Language.Portuguese : Language.English;
+
+    /// <param name="previous">Até 3 palavras anteriores, da mais próxima para a mais distante.</param>
+    /// <returns>Null se está tudo certo; senão, as sugestões (a lista pode vir vazia).</returns>
+    public IReadOnlyList<string>? FindMistake(string word, IReadOnlyList<string>? previous = null, int max = 3)
+    {
+        previous ??= [];
+        if (_personal.Contains(word)) return null;
+        if (HasStrayCapital(word)) return FixCapitals(word) is { } right ? [right] : null;
+
+        if (Check(word))
+        {
+            string? better = LikelyTypo(word);
+            if (CurrentLanguage == Language.Portuguese) better ??= _context.Fix(word.ToLowerInvariant(), previous);
+            return better is null ? null : [MatchCase(better, word)];
+        }
+        var suggestions = Suggest(word, previous, max);
+
+        // Começa com maiúscula e não se parece com nada: deve ser um nome
+        if (char.IsUpper(word[0]) && !word.All(char.IsUpper)
+            && (suggestions.Count == 0 || EditCost.Between(word, suggestions[0]) > 0.5)) return null;
+        return suggestions;
+    }
+
+    /// <summary>
+    /// Os dicionários têm palavras que quase ninguém usa, e às vezes um erro de digitação cai
+    /// bem em cima de uma delas ("escrivei", "coias"). Se a palavra não aparece nem uma vez entre as
+    /// mais usadas e está coladinha em uma muito comum, o mais provável é que seja erro.
+    /// </summary>
+    private string? LikelyTypo(string word)
+    {
+        string w = word.ToLowerInvariant();
+        if (w.Length < 4 || CurrentLanguage != Language.Portuguese || _personal.Contains(w) || IsInformal(w) || w.Contains('-')
+            || _ptWords.Contains(w) || _enWords.Contains(w)) return null;
+
+        string plain = EditCost.RemoveAccents(w);
+        uint letters = EditCost.LettersOf(plain);
+        FrequencyList.Entry best = default;
+        double bestScore = double.MaxValue;
+        foreach (var entry in _ptWords.Entries)
+        {
+            if (entry.Rarity > MaxTypoRarity) break; // a lista vem da mais comum para a mais rara
+            if (Math.Abs(entry.Plain.Length - plain.Length) > 1 || EditCost.DifferentLetters(entry.Letters, letters) > 2) continue;
+            double cost = EditCost.Between(w, entry.Word);
+            if (cost <= 0.5 && cost + entry.Rarity * RarityWeight < bestScore)
+                (best, bestScore) = (entry, cost + entry.Rarity * RarityWeight);
+        }
+        return best.Word;
+    }
+
+    // Maiúscula fora do lugar: VocÊ, NÃo, vOCÊ. Maiúscula só no começo ou em tudo é normal.
+    private static bool HasStrayCapital(string w) => w.Skip(1).Any(char.IsUpper) && !w.All(c => !char.IsLetter(c) || char.IsUpper(c));
+
+    /// <summary>
+    /// "VocÊ" vira "Você". Mas WhatsApp, iPhone, PCs e nomes de código ficam como estão:
+    /// só mexe se a palavra em minúsculas for conhecida e escrita assim não for.
+    /// </summary>
+    private string? FixCapitals(string word)
+    {
+        string lower = word.ToLowerInvariant();
+        if (IsInformal(lower) || _pt.Check(word) || _en.Check(word)) return null;
+        if (word[^1] == 's' && word[..^1].All(char.IsUpper)) return null; // PCs, TVs
+        if (word.Length < 3 || (char.IsLower(word[0]) && word[1..].Count(char.IsUpper) == 1 && char.IsUpper(word[1]))) return null; // iPhone, eBook
+
+        string? right = _pt.Check(lower) || _en.Check(lower) ? WithAccent(lower) ?? lower
+            : OneAccentAway(lower).Where(_pt.Check).MaxBy(_ptWords.Count);
+        string name = char.ToUpperInvariant(lower[0]) + lower[1..];
+        return right is not null ? (char.IsUpper(word[0]) ? char.ToUpperInvariant(right[0]) + right[1..] : right)
+            : _pt.Check(name) || _en.Check(name) ? name
+            : null;
+    }
+
+    public bool Check(string word)
+    {
+        if (_personal.Contains(word) || IsInformal(word)) return true;
+
+        bool pt = _pt.Check(word), en = _en.Check(word);
+        if ((pt || en) && ContextFix(word, pt, en) is not null) return false;
+
+        // Só as palavras exclusivas de um idioma dizem alguma coisa sobre o idioma do texto
+        // ("nao" e "voce" também: estão errados, mas são português sem acento)
+        if (!pt && !en && OneAccentAway(word.ToLowerInvariant()).Any(_pt.Check)) _languageScore = _languageScore * 0.8 + 1;
+        else if (pt != en) _languageScore = _languageScore * 0.8 + (pt ? 1 : -1);
+        if (pt || en) return true;
+
+        // Nomes conhecidos em minúsculas (gabriel, whatsapp...) e inglês britânico (colour)
+        if (word.Length > 2 && (_ptWords.Contains(word) || _enWords.Contains(word))) return true;
+
+        // Compostos fora do dicionário, mas com todas as partes certas
+        string[] parts = word.Split('-');
+        return parts.Length > 1 && parts.All(p => p.Length > 0 && (_personal.Contains(p) || _pt.Check(p) || _en.Check(p)));
+    }
+
+    public IReadOnlyList<string> Suggest(string word, IReadOnlyList<string>? previous = null, int max = 3)
+    {
+        // A palavra existe, só não combina com o texto: a correção é uma só, sem chutes
+        bool inPt = _pt.Check(word), inEn = _en.Check(word);
+        if (inPt || inEn) return ContextFix(word, inPt, inEn) is { } fix ? [fix] : [];
+
+        string typed = word.ToLowerInvariant();
+        // Palavra curta aceita menos erro: com duas trocas, qualquer coisa vira qualquer coisa
+        double maxEdit = Math.Clamp(typed.Length * 0.4, 0.9, 2.2);
+        var scores = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
+
+        double ptPenalty = CurrentLanguage == Language.Portuguese ? 0 : OtherLanguage;
+        double enPenalty = OtherLanguage - ptPenalty;
+
+        if (Classics.TryGetValue(typed, out string? classic)) Offer(classic, 0);
+        foreach (var (s, swaps) in SoundAlikes(typed))
+            if (_pt.Check(s) && !IsMissingAccent(s)) Offer(s, swaps * 0.2 + RarityCost(_ptWords, s) + ptPenalty);
+        FromList(_ptWords, ptPenalty);
+        FromList(_enWords, enPenalty);
+        foreach (string own in _personal.Words)
+            if (EditCost.Between(typed, own) is var cost && cost <= Math.Min(maxEdit, 1.2)) Offer(own, cost);
+
+        // Nada convincente entre as comuns: pode ser uma palavra rara, então pergunta ao Hunspell
+        if (scores.Count == 0 || scores.Values.Min() > 1.4)
+        {
+            FromHunspell(_pt, ptPenalty);
+            FromHunspell(_en, enPenalty);
+        }
+
+        // Entre as parecidas, ganha a que combina com o que veio antes: "as casas bonits" -> "bonitas"
+        if (previous is { Count: > 0 } && CurrentLanguage == Language.Portuguese)
+            foreach (string s in scores.Keys.ToList()) scores[s] += _context.Cost(s, previous);
+
+        // O que você já escolheu antes para este erro vem na frente
+        foreach (string s in _learned.For(typed)) Offer(s, -_learned.Count(typed, s));
+
+        if (scores.Count == 0) return [];
+        double limit = Math.Max(scores.Values.Min(), 0) + 0.6;
+        return scores.Where(s => s.Value <= limit).OrderBy(s => s.Value).Take(max).Select(s => MatchCase(s.Key, word)).ToList();
+
+        void FromList(FrequencyList list, double penalty)
+        {
+            string plain = EditCost.RemoveAccents(typed);
+            uint letters = EditCost.LettersOf(plain);
+            foreach (var entry in list.Entries)
+            {
+                if (Math.Abs(entry.Plain.Length - plain.Length) > 3 || EditCost.DifferentLetters(entry.Letters, letters) > 4) continue;
+                double cost = EditCost.Between(typed, entry.Word);
+                if (cost > maxEdit || (list == _ptWords && IsMissingAccent(entry.Word))) continue;
+                Offer(entry.Word, cost + entry.Rarity * RarityWeight + penalty + (entry.IsName ? Name : 0));
+            }
+        }
+
+        void FromHunspell(WordList list, double penalty)
+        {
+            foreach (string s in list.Suggest(typed))
+            {
+                double cost = EditCost.Between(typed, s);
+                // Nomes e siglas que ninguém usa ("Aoí", "ASMR") só atrapalham
+                if (cost <= maxEdit && !s.Any(char.IsUpper)) Offer(s, cost + NotInList + penalty);
+            }
+        }
+
+        void Offer(string s, double score)
+        {
+            if (!scores.TryGetValue(s, out double old) || score < old) scores[s] = score;
+        }
+    }
+
+    /// <summary>Avisa que você trocou uma pela outra, para acertar de primeira na próxima vez.</summary>
+    public void Learn(string wrong, string right)
+    {
+        // Correções de contexto ("ta" por "tá") não: elas já são a única sugestão
+        if (!_pt.Check(wrong) && !_en.Check(wrong)) _learned.Add(wrong, right);
+    }
+
+    private static double RarityCost(FrequencyList list, string word) =>
+        list.Rarity(word) is { } rarity ? rarity * RarityWeight : NotInList;
+
+    // Abreviações e gírias de conversa, que nenhum dicionário tem
+    private static readonly HashSet<string> Informal = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "ok", "pc", "tv", "app", "apps", "vc", "vcs", "tbm", "tb", "oq", "pq", "blz", "msg", "msgs", "obg", "pfv", "pfvr",
+        "vlw", "flw", "fds", "hj", "qdo", "qd", "qnt", "mto", "mt", "cmg", "ctg", "dps", "dnv", "ngm", "tmj", "slk", "mds",
+        "pdc", "sla", "nd", "td", "tdo", "bjs", "abs", "att", "eh", "num", "zap", "whats", "whatsapp", "insta", "pix", "github", "youtube", "javascript", "http", "https", "www",
+        "lol", "omg", "btw", "idk", "pls", "plz", "thx",
+    };
+
+    private static bool IsInformal(string word)
+    {
+        if (Informal.Contains(word)) return true;
+        string w = word.ToLowerInvariant();
+
+        // Risadas (kkk, rsrs, hahaha, huehue) e letras esticadas (siiim, oiii)
+        if (w.All(c => c == 'k') || w.Replace("rs", "") == "" || (w.Length > 3 && w.All(c => "haeu".Contains(c)) && w.Contains('h'))) return true;
+        for (int i = 2; i < w.Length; i++)
+            // No meio, só vogal: "issso" é erro mesmo
+            if (w[i] == w[i - 1] && w[i] == w[i - 2] && (i == w.Length - 1 || "aeiou".Contains(w[i]))) return true;
+        return false;
+    }
+
+    // Quantas vezes a forma com acento precisa ser mais comum para a sem acento contar como erro.
+    // "até" é 324 vezes mais comum que "ate"; já "está" é só 8 vezes mais que "esta", e aí não dá para saber.
+    private const double MuchMoreCommon = 15;
+
+    // Abaixo desse limite, mas também quase sempre erro
+    private static readonly Dictionary<string, string> MissingAccent = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["to"] = "tô", ["ta"] = "tá", ["ai"] = "aí", ["dai"] = "daí", ["duvida"] = "dúvida", ["video"] = "vídeo",
+        ["oque"] = "o que",
+    };
+
+    // Acima do limite, mas comuns como verbo: "copia isso", "publica lá"
+    private static readonly HashSet<string> FineWithoutAccent = new(StringComparer.OrdinalIgnoreCase) { "copia", "publica", "fabrica" };
+
+    private bool IsMissingAccent(string word) => WithAccent(word) is not null;
+
+    private string? WithAccent(string word)
+    {
+        if (MissingAccent.TryGetValue(word, out string? known)) return known;
+        if (!word.All(char.IsAscii) || FineWithoutAccent.Contains(word)) return null;
+        string w = word.ToLowerInvariant();
+        double count = Math.Max(_ptWords.Count(w), 1);
+        string? best = null;
+        foreach (string s in OneAccentAway(w))
+            if (_ptWords.Count(s) >= Math.Max(count * MuchMoreCommon, 500) && _ptWords.Count(s) > (best is null ? 0 : _ptWords.Count(best))) best = s;
+        return best;
+    }
+
+    /// <summary>
+    /// Palavras que existem, mas não são o que se quis dizer: em um texto em português,
+    /// "so" é "só" (não o "so" do inglês) e "ate" é "até" (não o verbo atar).
+    /// Em um texto em inglês, nada disso vale.
+    /// </summary>
+    private string? ContextFix(string word, bool inPt, bool inEn)
+    {
+        if (CurrentLanguage != Language.Portuguese) return null;
+        if (!inPt && CommonEnglish.Contains(word)) return null;
+        return WithAccent(word) is { } accented ? MatchCase(accented, word) : null;
+    }
+
+    // Inglês comum demais, ou usado no meio do português, para virar "gó", "codé" ou "mastér"
+    private static readonly HashSet<string> CommonEnglish = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "antique", "ape", "artifice", "attache", "auspice", "bare", "basis", "be", "bide", "biter", "blase", "bone", "bore",
+        "bozo", "bro", "ca", "came", "canoe", "canon", "care", "carter", "chaos", "ciao", "code", "colon", "compo", "corner",
+        "crisis", "cue", "dole", "ester", "expo", "fa", "fiber", "filer", "folder", "go", "goes", "have", "helix", "ho",
+        "idea", "index", "labia", "lame", "lore", "manage", "mangoes", "martini", "master", "meas", "medium", "noes",
+        "oblique", "ole", "pa", "pace", "pave", "pea", "pier", "piper", "place", "placer", "plaque", "poem", "police",
+        "precis", "pure", "recipe", "regimen", "roe", "sacrifice", "sale", "tie", "transponder", "trivia", "verge",
+        "vetoes", "vicar", "vigil", "yoga",
+    };
+
+    private static IEnumerable<string> OneAccentAway(string word)
+    {
+        for (int i = 0; i < word.Length; i++)
+        {
+            string accents = word[i] switch
+            {
+                'a' => "áãâ", 'e' => "êé", 'i' => "í", 'o' => "óôõ", 'u' => "ú", 'c' => "ç", _ => "",
+            };
+            foreach (char accent in accents) yield return $"{word[..i]}{accent}{word[(i + 1)..]}";
+        }
+    }
+
+    // Erros famosos em que letra por letra não ajuda. Pode aumentar à vontade.
+    private static readonly Dictionary<string, string> Classics = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["concerteza"] = "com certeza", ["derrepente"] = "de repente", ["apartir"] = "a partir",
+        ["porisso"] = "por isso", ["denovo"] = "de novo", ["naum"] = "não", ["nois"] = "nós",
+    };
+
+    // Trocas de quem escreve pelo som. O Hunspell não acha, por exemplo, "exceção" a partir de "excessao".
+    private static readonly (string From, string To)[] Sounds =
+    [
+        ("ss", "ç"), ("ss", "c"), ("ç", "ss"), ("ç", "s"), ("c", "ss"), ("s", "ç"), ("s", "ss"), ("s", "c"),
+        ("s", "z"), ("z", "s"), ("s", "x"), ("x", "s"), ("x", "ch"), ("ch", "x"),
+        ("g", "j"), ("j", "g"), ("l", "u"), ("u", "l"), ("n", "m"), ("m", "n"), ("r", "rr"),
+        ("ao", "ão"), ("oes", "ões"), ("am", "ão"),
+    ];
+
+    /// <summary>As grafias a até duas trocas de distância, com o número de trocas.</summary>
+    private static Dictionary<string, int> SoundAlikes(string word)
+    {
+        var all = new Dictionary<string, int> { [word] = 0 };
+        for (int swaps = 1; swaps <= 2; swaps++)
+            foreach (string w in all.Where(x => x.Value == swaps - 1).Select(x => x.Key).ToList())
+            foreach (var (from, to) in Sounds)
+                for (int i = w.IndexOf(from, StringComparison.Ordinal); i >= 0; i = w.IndexOf(from, i + 1, StringComparison.Ordinal))
+                    all.TryAdd(string.Concat(w.AsSpan(0, i), to, w.AsSpan(i + from.Length)), swaps);
+        all.Remove(word);
+        return all;
+    }
+
+    private static string MatchCase(string s, string model) =>
+        model.Length > 1 && model.All(c => !char.IsLetter(c) || char.IsUpper(c)) ? s.ToUpperInvariant()
+        : char.IsUpper(model[0]) ? char.ToUpperInvariant(s[0]) + s[1..]
+        : s;
+}

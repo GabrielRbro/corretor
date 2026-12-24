@@ -1,0 +1,118 @@
+# Corretor
+
+Corretor ortográfico para qualquer app do Windows, em português e inglês. Toda a correção é local:
+nada do que você digita sai do computador. A única conexão que ele faz é perguntar ao GitHub se há
+versão nova, e dá para desligar (`"AutoUpdate": false` nas configurações).
+
+## Rodar
+
+Precisa do SDK do .NET 10 ou mais novo (`dotnet --list-sdks` mostra os instalados).
+Só a primeira compilação usa internet, para baixar o pacote WeCantSpell.Hunspell.
+
+```
+dotnet run -c Release --project src/Corretor.App
+```
+
+Um ícone azul aparece ao lado do relógio. Digite em qualquer app: quando uma palavra parecer
+errada, as sugestões aparecem ao lado do cursor.
+
+| Para | Faça |
+|---|---|
+| Aceitar a primeira | `Tab`, logo depois da palavra |
+| Escolher uma | clique, ou `Ctrl+1` a `Ctrl+3` |
+| Ensinar a palavra | clique em "Adicionar", ou `Ctrl+0` |
+| Ignorar | continue digitando, aperte `Esc` ou espere 8 segundos |
+
+A correção deixa o cursor colado na palavra. Se a próxima tecla for uma letra, entra um espaço sozinho;
+se for vírgula, ponto ou espaço, não. Para desligar: `"SmartSpace": false`.
+
+Deixou um erro para trás? Clique na palavra, volte nela com as setas ou apague até encostar nela,
+e a sugestão aparece de novo.
+
+Esses atalhos só são capturados enquanto a janela está aberta. Pelo ícone dá para pausar,
+abrir o dicionário pessoal (`%APPDATA%\Corretor\dicionario.txt`), abrir as configurações e sair.
+
+Para gerar um .exe:
+
+```
+dotnet publish src/Corretor.App -c Release -o publicado
+```
+
+Testes:
+
+```
+dotnet run --project tests/Corretor.Tests
+```
+
+## Publicar uma versão
+
+1. Crie um repositório **público** no GitHub e envie este projeto para a branch `main`.
+   Precisa ser público porque os programas instalados consultam as Releases sem senha.
+2. Crie uma tag com o número da versão:
+
+   ```
+   git tag v0.4.0
+   git push origin v0.4.0
+   ```
+
+3. O GitHub Actions roda os testes, gera o programa e cria a Release com `Corretor-win-x64.zip`.
+
+Na primeira vez, baixe esse zip, extraia em uma pasta sua (não em Arquivos de Programas, que exige
+administrador) e abra `Corretor.exe`. Daí em diante ele se atualiza: procura versão nova a cada 6 horas,
+baixa, confere a impressão digital do arquivo e troca quando você passa 2 minutos sem digitar.
+Quem roda com `dotnet run` não recebe atualizações.
+
+## O caminho de uma tecla
+
+1. `InputHook`: o Windows avisa que uma tecla foi pressionada, em qualquer app.
+2. `KeyTranslator`: descobre que caractere ela produz no seu layout. `DeadKeyComposer` junta os acentos.
+3. Uma fila leva a tecla para outra thread, para nunca atrasar a digitação.
+4. `FocusGuard`: descarta se for campo de senha ou app excluído.
+5. `TypingBuffer`: junta as teclas. Espaço, Enter ou Tab fecham a palavra.
+6. `WordExtractor`: tira a pontuação e ignora URLs, e-mails, código e siglas.
+7. `SpellEngine`: verifica no seu dicionário, no português e no inglês. Para ordenar as sugestões, soma:
+   - o tipo de erro (`EditCost`): acento esquecido custa pouco, tecla vizinha um pouco mais, letra nada a ver muito;
+   - quão rara é a palavra (`FrequencyList`);
+   - se combina em gênero, número e uso com até 3 palavras anteriores da frase (`PortugueseContext`);
+   - o que você já escolheu antes para o mesmo erro (`LearnedCorrections`).
+8. `CaretLocator`: descobre onde está o cursor na tela, e `SuggestionPopup` abre ali.
+9. Você escolhe: `TypingBuffer` calcula o que apagar e escrever, e `TextInjector` "digita" a correção.
+
+Quando você clica ou anda com as setas, as teclas não bastam: `CaretTextReader` lê a palavra direto do app.
+
+`Corrector` liga tudo isso. Os passos 5 a 7 ficam em `Corretor.Core`, que não depende do Windows
+e é coberto pelos testes. O resto fica em `Corretor.App`.
+
+## Limites atuais
+
+- Ainda não corrige sozinho: você sempre escolhe.
+- O contexto só olha para trás e só funciona em português. "ele esta" é apontado; "esta" no começo
+  da frase, não. Concordância é apontada em casos claros ("os menino"); nos outros, só ordena as sugestões.
+- Reencostar em uma palavra depende de o app informar o texto em volta do cursor.
+- Palavra fechada com Enter ou Tab não abre a janela: o texto já foi enviado ou o campo mudou.
+- Em apps que não informam onde está o cursor, a janela abre perto do campo ou no canto do app.
+- Não vê o que é digitado em janelas abertas como administrador.
+- Campos de senha são ignorados quando o app informa ao Windows que o campo é de senha.
+  Se algum app seu não informar, inclua-o em `ExcludedApps`, em `%APPDATA%\Corretor\config.json`,
+  e reinicie o programa.
+- Nada do que você digita é gravado em disco; só ficam as palavras que você
+  adicionar (`dicionario.txt`) e os pares errado/certo que você escolher (`aprendizado.txt`), ambos em
+  `%APPDATA%\Corretor`. Apagar o arquivo apaga o aprendizado.
+
+## Próximas etapas
+
+1. Correção automática, com desfazer, escolhida nas configurações.
+2. Aprender com as correções recusadas.
+3. Tela de configurações e iniciar com o Windows.
+
+## Licenças de terceiros
+
+- Dicionário pt-BR (VERO, de Raimundo Moura): LGPLv3 / MPL. Ver `dicionarios/README_pt_BR.txt`.
+- Dicionário en-US (SCOWL e outros): ver `dicionarios/README_en_US.txt`.
+- WeCantSpell.Hunspell: MPL 1.1 / GPL 2.0 / LGPL 2.1.
+- `frequencia_*.txt`: adaptado do projeto FrequencyWords, de Hermit Dave (dados OpenSubtitles 2018),
+  CC BY-SA 4.0. Filtrado pelos dicionários com `ferramentas/GerarFrequencia`.
+- `concordancia.txt`: gerado a partir do MorphoBr (Alencar, Rademaker e Cuconato), Apache 2.0.
+- `pares_pt.txt`: contagens extraídas dos corpora Universal Dependencies Bosque, GSD e PetroGold
+  (CC BY-SA 4.0) e Porttinari (CC BY 4.0). Distribuído sob CC BY-SA 4.0.
+  Os dois são gerados por `ferramentas/gerar_contexto.py`.

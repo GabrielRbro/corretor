@@ -1,0 +1,237 @@
+using System.Diagnostics;
+using System.Text;
+using Corretor.Core;
+
+// Testes sem framework, para rodar com um simples: dotnet run --project tests/Corretor.Tests
+Console.OutputEncoding = Encoding.UTF8;
+int failures = 0, total = 0;
+
+void Equal(string name, string expected, string actual)
+{
+    total++;
+    if (expected == actual) return;
+    failures++;
+    Console.WriteLine($"FALHOU {name}\n   esperado: {expected}\n   obtido:   {actual}");
+}
+
+// '<' = Backspace, '\n' = Enter, '\t' = Tab, '|' = Break (clique, seta...)
+string Type(string keys)
+{
+    var buffer = new TypingBuffer();
+    var words = new List<string>();
+    foreach (char c in keys)
+        foreach (var w in buffer.Process(c switch
+                 {
+                     '<' => new KeyInput(KeyKind.Backspace),
+                     '\n' => new KeyInput(KeyKind.Enter),
+                     '\t' => new KeyInput(KeyKind.Tab),
+                     '|' => new KeyInput(KeyKind.Break),
+                     _ => KeyInput.Of(c),
+                 }))
+            words.Add(w.StartKnown ? w.Text : "?" + w.Text);
+    return string.Join(" ", words);
+}
+
+Equal("espaço fecha a palavra", "?ola mundo", Type("ola mundo "));
+Equal("palavra aberta não sai", "?ola", Type("ola mun"));
+Equal("enter e tab fecham", "?um dois tres", Type("um\ndois\ttres\n"));
+Equal("pontuação sai", "?ola tudo bem", Type("ola, (tudo) bem?! "));
+Equal("backspace na palavra", "?casa", Type("caza<<sa "));
+Equal("backspace volta à palavra anterior", "?eu caza casa", Type("eu caza <<<sa "));
+Equal("clique perde o contexto", "?um ?tres quatro", Type("um dois|tres quatro "));
+Equal("backspace além do início", "?bc", Type("a<<<bc "));
+Equal("hífen e apóstrofo", "?guarda-chuva d'água don't", Type("guarda-chuva d'água don´t "));
+Equal("ignora técnico", "?veja", Type("veja google.com a@b.com C:\\pasta/x abc123 foo_bar std::map "));
+Equal("ignora siglas", "?uso", Type("uso HTML "));
+Equal("barra fecha a palavra", "?um inteligente", Type("um inteligente/"));
+Equal("barra separa duas palavras", "?um inteligente automatico fim", Type("um inteligente/automatico fim "));
+Equal("barra técnica", "?veja", Type("veja /ajuda https://site a/b/c/d "));
+
+string Before(string text) { int at = text.LastIndexOf(' ') + 1; return string.Join(" ", WordExtractor.Previous(text, at, 3)); }
+Equal("três anteriores", "casas duas as", Before("eu vi as duas casas bonits"));
+Equal("frase nova não olha para trás", "ele", Before("as casas. Ele esta"));
+string At(string text) { int at = text.IndexOf('|'); return WordExtractor.At(text.Remove(at, 1), at) is { } w ? $"{w.Text}@{w.Position}" : "nada"; }
+Equal("encosta no meio", "qundpo@3", At("eu qun|dpo vou"));
+Equal("encosta no fim", "qundpo@3", At("eu qundpo| vou"));
+Equal("encosta no começo", "qundpo@4", At("eu (|qundpo) vou"));
+Equal("não encosta", "nada", At("eu | vou"));
+Equal("maiúsculas longas contam", "?ATENÇÃO", Type("ATENÇÃO "));
+Equal("texto longo não quebra", "sim", Type(new string('x', 300) + " sim ").Split(' ')[^1]);
+
+// Digita, corrige a primeira palavra fechada e aplica o resultado como o app faria
+string Fix(string keys, string replacement)
+{
+    var buffer = new TypingBuffer();
+    TypedWord? target = null;
+    string app = "";
+    foreach (char c in keys)
+    {
+        app = c == '<' ? app[..^1] : app + c;
+        foreach (var w in buffer.Process(c switch
+                 { '<' => new KeyInput(KeyKind.Backspace), '|' => new KeyInput(KeyKind.Break), _ => KeyInput.Of(c) }))
+            target ??= w;
+    }
+    if (buffer.Replace(target!.Value, replacement) is not { } edit) return "não mexe";
+    app = app[..^edit.Backspaces] + edit.Insert;
+    // Uma segunda troca só dá certo se o buffer acompanhou a primeira
+    var again = target.Value with { Text = replacement };
+    return buffer.Contains(again) ? app : "buffer fora de sincronia";
+}
+Equal("corrige sem deixar espaço", "você", Fix("voce ", "você"));
+Equal("corrige com texto depois", "você vai, né", Fix("voce vai, né", "você"));
+Equal("corrige com pontuação", "(você)!", Fix("(voce)! ", "você"));
+Equal("corrige para mais palavras", "com certeza sim", Fix("concerteza sim", "com certeza"));
+Equal("não mexe depois de clique", "não mexe", Fix("voce |", "você"));
+Equal("não mexe se a palavra mudou", "não mexe", Fix("voce <<<a ", "você"));
+Equal("não mexe se a palavra cresceu", "não mexe", Fix("casa <co", "caza"));
+Equal("não mexe com emoji depois", "não mexe", Fix("voce 😀", "você"));
+Equal("corrige em texto longo", string.Concat(Enumerable.Repeat("a ", 100)) + "você " + new string('b', 100),
+    FixLate(string.Concat(Enumerable.Repeat("a ", 100)), "voce ", new string('b', 100), "você"));
+string FixLate(string before, string wrong, string after, string right)
+{
+    var buffer = new TypingBuffer();
+    TypedWord target = default;
+    foreach (char c in before) buffer.Process(KeyInput.Of(c));
+    foreach (char c in wrong) foreach (var w in buffer.Process(KeyInput.Of(c))) target = w;
+    foreach (char c in after) buffer.Process(KeyInput.Of(c));
+    var edit = buffer.Replace(target, right)!.Value;
+    return (before + wrong + after)[..^edit.Backspaces] + edit.Insert;
+}
+
+string Compose(string keys)
+{
+    var c = new DeadKeyComposer();
+    return string.Concat(keys.Select(k => "´`^~¨'\"".Contains(k) ? c.PressDead(k) : c.Press(k.ToString())));
+}
+Equal("acentos", "áàâãüçÉ", Compose("´a`a^a~a¨u'c´E"));
+Equal("acento sem combinação", "don't it's ~p", Compose("don't it's ~p"));
+Equal("acento + espaço e duplo", "´x ´´", Compose("´ x ´´"));
+
+// O Windows às vezes já entrega a letra acentuada, ou os dois caracteres juntos
+string Composed(char dead, string text) { var c = new DeadKeyComposer(); return c.PressDead(dead) + c.Press(text); }
+Equal("acento já composto", "á ã ç ´ ~~ 't", string.Join(" ",
+    Composed('´', "á"), Composed('~', "ã"), Composed('\'', "ç"), Composed('´', "´"), Composed('~', "~~"), Composed('\'', "'t")));
+
+string temp = Path.Combine(Path.GetTempPath(), $"corretor-{Guid.NewGuid()}.txt");
+var personal = new PersonalDictionary(temp);
+var clock = Stopwatch.StartNew();
+var engine = SpellEngine.Load(Path.Combine(AppContext.BaseDirectory, "dicionarios"), personal, new LearnedCorrections(null));
+long loadMs = clock.ElapsedMilliseconds;
+
+foreach (string ok in "você não também coração guarda-chuva fazê-lo d'água estávamos Brasil the receive don't computer it's".Split(' '))
+    Equal($"aceita {ok}", "True", engine.Check(ok).ToString());
+foreach (string bad in "voce nao tambem coraçao excessao recieve teh concerteza".Split(' '))
+    Equal($"recusa {bad}", "False", engine.Check(bad).ToString());
+
+void First(string wrong, string right) => Equal($"1ª sugestão de {wrong}", right, engine.Suggest(wrong).FirstOrDefault() ?? "");
+foreach (string w in "eu gosto muito de escrever aqui".Split(' ')) engine.Check(w);
+Equal("detecta português", "Portuguese", engine.CurrentLanguage.ToString());
+First("voce", "você"); First("guardachuva", "guarda-chuva"); First("nao", "não"); First("tambem", "também"); First("excessao", "exceção"); First("cachoro", "cachorro");
+First("Excessao", "Exceção"); First("concerteza", "com certeza"); First("derrepente", "de repente"); First("caxorro", "cachorro"); First("almoso", "almoço");
+foreach (string ok in "tá tô né pra pro tava cê aí site design esta pais mouse ok".Split(' '))
+    Equal($"em português, aceita {ok}", "True", engine.Check(ok).ToString());
+foreach (string pair in "to:tô ta:tá so:só ate:até Ta:Tá mes:mês area:área audio:áudio video:vídeo oque:o_que".Split(' '))
+{
+    string[] p = pair.Replace('_', ' ').Split(':');
+    Equal($"em português, recusa {p[0]}", $"False {p[1]}", $"{engine.Check(p[0])} {string.Join("|", engine.Suggest(p[0]))}");
+}
+foreach (string w in "go code index master".Split(' ')) Equal($"não acentua {w}", "", string.Join("|", engine.Suggest(w)));
+engine.Check("have"); engine.Check("friends"); engine.Check("should"); engine.Check("with");
+foreach (string w in "voce nao tambem ninguem".Split(' ')) engine.Check(w);
+Equal("português sem acento conta como português", "Portuguese", engine.CurrentLanguage.ToString());
+foreach (string w in "this is something that should work with friends".Split(' ')) engine.Check(w);
+Equal("detecta inglês", "English", engine.CurrentLanguage.ToString());
+foreach (string ok in "to so video area ate".Split(' ')) Equal($"em inglês, aceita {ok}", "True", engine.Check(ok).ToString());
+First("recieve", "receive"); First("teh", "the"); First("becuase", "because");
+
+Equal("palavra própria antes", "False", engine.Check("zapzorp").ToString());
+Equal("adiciona", "True", personal.Add("zapzorp").ToString());
+Equal("não duplica", "False", personal.Add("ZapZorp").ToString());
+Equal("palavra própria depois", "True", engine.Check("Zapzorp").ToString());
+First("zapzorb", "zapzorp");
+File.AppendAllText(temp, "flurbo");
+Equal("percebe edição à mão", "True", engine.Check("flurbo").ToString());
+personal.Add("blorf");
+Equal("arquivo sem quebra no fim", "True", (engine.Check("flurbo") && engine.Check("blorf")).ToString());
+File.Delete(temp);
+
+// Erros de digitação de verdade: "errado:certo"
+string pairs = """
+    asm:mas ams:mas nãoi:não nãp:não qundpo:quando qaundo:quando quadno:quando qunado:quando qndo:quando vpcê:você
+    vcoê:você voê:você tmabém:também tambme:também precsio:preciso rpeciso:preciso fazre:fazer dizre:dizer
+    aogra:agora agroa:agora issso:isso iso:isso muiot:muito miuto:muito mutio:muito proque:porque pqoue:porque
+    entçao:então entao:então coias:coisa cosia:coisa trabalaho:trabalho trablaho:trabalho obrigdo:obrigado
+    obriagdo:obrigado porblema:problema probelma:problema aplciativo:aplicativo sugestao:sugestão correçao:correção
+    correcao:correção palabra:palavra palvara:palavra escrevre:escrever funicona:funciona funcinoando:funcionando
+    semrpe:sempre depios:depois antse:antes aind:ainda anida:ainda tempp:tempo temnpo:tempo amnha:amanhã
+    caxorro:cachorro ancioso:ansioso pesquiza:pesquisa fasso:faço xave:chave conciencia:consciência nois:nós
+    serie:série amanha:amanhã memoria:memória utilziado:utilizado escrivei:escrevi pdoe:pode qeu:que uqe:que
+    """;
+foreach (string w in "eu gosto muito de escrever aqui não você".Split(' ')) engine.Check(w);
+var tests = pairs.Split((char[])[' ', '\n'], StringSplitOptions.RemoveEmptyEntries).Select(p => p.Split(':')).ToList();
+int first = 0, listed = 0;
+foreach (var t in tests)
+{
+    var found = engine.FindMistake(t[0]) ?? [];
+    if (found.FirstOrDefault() == t[1]) first++;
+    else Console.WriteLine($"  {t[0]}: queria {t[1]}, veio [{string.Join(", ", found)}]{(engine.Check(t[0]) ? " (aceita)" : "")}");
+    if (found.Contains(t[1])) listed++;
+}
+Console.WriteLine($"Erros reais: certo na 1ª sugestão em {first} de {tests.Count}, na lista em {listed}.");
+Equal("acerta 90% de primeira", "True", (first >= tests.Count * 0.9).ToString());
+
+// Texto certo não pode ser marcado
+string clean = """
+    cara tá aparecendo agora mas ainda tem uns bugs por exemplo se eu digitar uma palavra e ele detecta que tá errada
+    só que não corrigir e continuar digitando ele fica mostrando as sugestões né aí eu tô indo pra casa do gabriel
+    oq vc acha tbm kkkk rsrs hahaha siiim blz a gente vê isso amanhã às três da tarde será que dá pra você vir
+    está lá em são paulo com o joão e a maria comprando pão café açúcar maçã limão e guarda-chuva
+    não sei se já é hora de ir embora porque a reunião começa às oito e ninguém avisou o pessoal do escritório
+    o código do site tá no github e o deploy foi feito ontem pelo pessoal de design no notebook novo
+    """;
+var wrong = clean.Split((char[])[' ', '\n'], StringSplitOptions.RemoveEmptyEntries).Distinct()
+    .Where(w => w.Length > 1).Select(w => (w, engine.FindMistake(w))).Where(x => x.Item2 is not null).ToList();
+Equal("não marca texto certo", "", string.Join(" ", wrong.Select(x => $"{x.w}→{x.Item2!.FirstOrDefault()}")));
+
+// Contexto: "palavras antes errada:certa"
+foreach (string line in """
+    as casas bonits:bonitas
+    os carros bonits:bonitos
+    uma conquista sofrid:sofrida
+    um dia cansativ:cansativo
+    ele esta:está
+    você não esta:está
+    o pais:país
+    os menino:meninos
+    das pessoa:pessoas
+    eles tem:têm
+    fazer uma analise:análise
+    não me da:dá
+    """.Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
+{
+    string[] p = line.Split(':');
+    int at = p[0].LastIndexOf(' ') + 1;
+    Equal(p[0], p[1], engine.FindMistake(p[0][at..], WordExtractor.Previous(p[0], at, 3))?.FirstOrDefault() ?? "nada");
+}
+foreach (string ok in "para esta|meus pais|o preço da|ele tem|a gente analise|os dois não|as três|eu vi os|só para as vezes|os lápis".Split('|'))
+{
+    int at = ok.LastIndexOf(' ') + 1;
+    Equal($"contexto aceita {ok}", "", string.Join("|", engine.FindMistake(ok[at..], WordExtractor.Previous(ok, at, 3)) ?? []));
+}
+foreach (string pair in "VocÊ:Você NÃo:Não vocÊ:você vOCÊ:você CasA:Casa VocE:Você WhatsApp: iPhone: GitHub: PCs: minhaVariavel: YouTube: ATENÇÃO: Brasil:".Split(' '))
+    Equal($"maiúsculas em {pair.Split(':')[0]}", pair.Split(':')[1], engine.FindMistake(pair.Split(':')[0])?.FirstOrDefault() ?? "");
+Equal("barra: vê o erro da segunda", "automático", engine.FindMistake("automatico")?.FirstOrDefault() ?? "");
+
+Equal("nome desconhecido passa", "True", (engine.FindMistake("Kowalczyk") is null).ToString());
+Equal("maiúscula com erro claro não passa", "Você", engine.FindMistake("Voce")?.FirstOrDefault() ?? "");
+First("asm", "mas"); First("nãoi", "não"); First("qundpo", "quando");
+engine.Learn("asm", "as"); engine.Learn("asm", "as");
+First("asm", "as");
+
+clock.Restart();
+string[] typos = ["ancioso", "fasso", "nois", "pesquiza", "naum", "voce", "excessao", "recieve", "concerteza", "paralelepipdo", "enviromental"];
+foreach (string t in typos) Console.WriteLine($"  {t} → {string.Join(", ", engine.Suggest(t))}");
+Console.WriteLine($"Dicionários: {loadMs} ms. Sugestões: {clock.ElapsedMilliseconds / typos.Length} ms por palavra. "
+    + $"Memória: {Process.GetCurrentProcess().WorkingSet64 / 1048576} MB");
+Console.WriteLine($"{total - failures} de {total} testes passaram.");
+return failures == 0 ? 0 : 1;

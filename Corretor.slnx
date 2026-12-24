@@ -1,0 +1,5 @@
+<Solution>
+  <Project Path="src/Corretor.Core/Corretor.Core.csproj" />
+  <Project Path="src/Corretor.App/Corretor.App.csproj" />
+  <Project Path="tests/Corretor.Tests/Corretor.Tests.csproj" />
+</Solution>
