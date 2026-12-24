@@ -64,7 +64,7 @@ dotnet run --project tests/Corretor.Tests
 
 1. Aumente `<Version>` em `Directory.Build.props` e envie para a `main`.
 2. No GitHub: **Actions → Publicar versão → Run workflow**.
-3. Ele roda os testes, gera o programa e cria a Release com `Corretor-win-x64.zip`.
+3. Ele roda os testes, gera o programa e cria a Release com `Corretor-win-x64.zip` e `versao.json`, que os programas instalados consultam.
 
 O repositório precisa ser público, porque os programas instalados consultam as Releases sem senha.
 

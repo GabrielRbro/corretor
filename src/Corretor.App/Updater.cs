@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.IO.Compression;
+using System.Net;
 using System.Net.Http.Json;
 using System.Reflection;
 using System.Security.Cryptography;
@@ -14,26 +15,27 @@ namespace Corretor.App;
 /// </summary>
 internal sealed class Updater
 {
-    private const string Api = "https://api.github.com/repos/", Downloads = "https://github.com/";
     private const string AssetName = "Corretor-win-x64.zip", ApplyArgument = "--aplicar";
 
     private static readonly string Staging = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Corretor", "atualizacao");
 
-    private sealed record Release([property: JsonPropertyName("tag_name")] string Tag, [property: JsonPropertyName("assets")] Asset[] Assets,
-        [property: JsonPropertyName("body")] string? Notes);
-    private sealed record Asset([property: JsonPropertyName("name")] string Name,
-        [property: JsonPropertyName("browser_download_url")] string Url, [property: JsonPropertyName("digest")] string? Digest);
+    /// <summary>O arquivo versao.json que a publicação põe ao lado do zip.</summary>
+    private sealed record Release([property: JsonPropertyName("versao")] string Version,
+        [property: JsonPropertyName("sha256")] string Hash, [property: JsonPropertyName("novidades")] string? Notes);
 
     public static Version Current { get; } = Normalize(Assembly.GetExecutingAssembly().GetName().Version!);
 
     // Gravado na compilação pelo GitHub Actions ("dono/projeto"). Vazio em quem compila em casa, e aí não há atualização.
-    private static readonly string Repository = Assembly.GetExecutingAssembly()
-        .GetCustomAttributes<AssemblyMetadataAttribute>().FirstOrDefault(a => a.Key == "Repositorio")?.Value ?? "";
+    private static readonly string Repository = Metadata("Repositorio");
+    private static readonly string GitHub = Metadata("Servidor"); // outro endereço só no teste automático
+
+    private static string Metadata(string key) => Assembly.GetExecutingAssembly()
+        .GetCustomAttributes<AssemblyMetadataAttribute>().FirstOrDefault(a => a.Key == key)?.Value ?? "";
 
     public static bool Available => Repository != "";
 
-    public static string Page => $"{Downloads}{Repository}/releases";
+    public static string Page => $"{GitHub}{Repository}/releases";
 
     /// <summary>Versão baixada e pronta para instalar.</summary>
     public Version? Ready { get; private set; }
@@ -62,21 +64,17 @@ internal sealed class Updater
             using var http = new HttpClient { Timeout = TimeSpan.FromMinutes(5) };
             http.DefaultRequestHeaders.UserAgent.ParseAdd($"Corretor/{Current}");
 
-            var release = await http.GetFromJsonAsync<Release>($"{Api}{Repository}/releases/latest");
-            if (release is null || !Version.TryParse(release.Tag.TrimStart('v'), out var version)) return "Não entendi a resposta do GitHub.";
+            // Baixado como um arquivo comum. A API do GitHub daria o mesmo, mas aceita só 60 consultas
+            // por hora por endereço de internet, somando todo mundo que usa a mesma conexão.
+            var release = await http.GetFromJsonAsync<Release>($"{Page}/latest/download/versao.json");
+            if (release is null || !Version.TryParse(release.Version, out var version)) return "Não entendi a resposta do GitHub.";
             version = Normalize(version);
             if (version <= Current) return $"Você já tem a versão mais nova. Última consulta às {DateTime.Now:HH:mm}.";
 
-            var asset = release.Assets.FirstOrDefault(a => a.Name == AssetName);
-            // Só aceita arquivo do próprio projeto, e com a impressão digital que o GitHub calculou
-            if (asset?.Digest is not ['s', 'h', 'a', '2', '5', '6', ':', .. var expected]
-                || !asset.Url.StartsWith($"{Downloads}{Repository}/releases/download/", StringComparison.OrdinalIgnoreCase))
-                return $"A versão {version} ainda não tem um arquivo válido para baixar.";
-
             Status = $"Baixando a versão {version}...";
             Changed?.Invoke();
-            byte[] zip = await http.GetByteArrayAsync(asset.Url);
-            if (!Convert.ToHexString(SHA256.HashData(zip)).Equals(expected, StringComparison.OrdinalIgnoreCase))
+            byte[] zip = await http.GetByteArrayAsync($"{Page}/download/v{version}/{AssetName}");
+            if (!Convert.ToHexString(SHA256.HashData(zip)).Equals(release.Hash, StringComparison.OrdinalIgnoreCase))
                 return "O arquivo baixado veio corrompido. Vou tentar de novo mais tarde.";
 
             Clean();
@@ -89,9 +87,13 @@ internal sealed class Updater
         catch (Exception e) when (e is HttpRequestException or TaskCanceledException or JsonException or IOException
                                       or InvalidDataException or UnauthorizedAccessException)
         {
-            return e is HttpRequestException { StatusCode: System.Net.HttpStatusCode.NotFound }
-                ? "Nenhuma versão publicada ainda."
-                : $"Não consegui verificar agora: {e.Message}";
+            return e switch
+            {
+                HttpRequestException { StatusCode: HttpStatusCode.NotFound } => "Nenhuma versão publicada ainda.",
+                HttpRequestException { StatusCode: HttpStatusCode.Forbidden or HttpStatusCode.TooManyRequests } => "O GitHub pediu para esperar um pouco. Tente de novo mais tarde.",
+                HttpRequestException { StatusCode: null } => "Sem conexão com o GitHub. Confira a internet e tente de novo.",
+                _ => $"Não consegui verificar agora: {e.Message}",
+            };
         }
     }
 

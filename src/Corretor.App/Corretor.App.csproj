@@ -8,10 +8,12 @@
     <RootNamespace>Corretor.App</RootNamespace>
     <!-- Permite rodar com um .NET mais novo que o 10 -->
     <RollForward>Major</RollForward>
+    <Servidor Condition="'$(Servidor)' == ''">https://github.com/</Servidor>
   </PropertyGroup>
   <ItemGroup>
     <!-- "dono/projeto" no GitHub, preenchido pelo workflow de release. Sem isso, o programa não procura atualizações. -->
     <AssemblyMetadata Include="Repositorio" Value="$(Repositorio)" />
+    <AssemblyMetadata Include="Servidor" Value="$(Servidor)" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="../Corretor.Core/Corretor.Core.csproj" />

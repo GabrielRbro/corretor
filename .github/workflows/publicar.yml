@@ -40,10 +40,20 @@ jobs:
           -p:DebugType=none "-p:Repositorio=$GITHUB_REPOSITORY" -o publicado
       - name: Compactar
         shell: pwsh
-        run: Compress-Archive -Path publicado/* -DestinationPath Corretor-win-x64.zip
+        env:
+          NOTES: ${{ inputs.novidades }}
+        run: |
+          Compress-Archive -Path publicado/* -DestinationPath Corretor-win-x64.zip
+          # É este arquivo que os programas instalados consultam
+          [ordered]@{
+            versao    = $env:VERSION
+            sha256    = (Get-FileHash Corretor-win-x64.zip -Algorithm SHA256).Hash
+            novidades = $env:NOTES ? $env:NOTES : 'Correções e melhorias.'
+          } | ConvertTo-Json | Set-Content versao.json -Encoding utf8NoBOM
+          Get-Content versao.json
       - name: Criar a Release
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           NOTES: ${{ inputs.novidades }}
-        run: gh release create "v$VERSION" Corretor-win-x64.zip --target "$GITHUB_SHA" --title "Corretor $VERSION" --notes "${NOTES:-Correções e melhorias.}"
+        run: gh release create "v$VERSION" Corretor-win-x64.zip versao.json --target "$GITHUB_SHA" --title "Corretor $VERSION" --notes "${NOTES:-Correções e melhorias.}"

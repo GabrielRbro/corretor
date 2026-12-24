@@ -38,3 +38,37 @@ jobs:
           Stop-Process $p
       - name: Digitar de verdade com ele aberto
         run: dotnet run -c Release --project tests/Corretor.Windows -- publicado/Corretor.exe
+      - name: Atualizar de verdade, de uma versão velha para uma nova
+        shell: pwsh
+        run: |
+          $server = 'http://127.0.0.1:8123/'
+          $common = '-c','Release','-r','win-x64','--self-contained','-p:PublishSingleFile=true','-p:IncludeNativeLibrariesForSelfExtract=true','-p:DebugType=none','-p:Repositorio=dono/projeto',"-p:Servidor=$server"
+          dotnet publish src/Corretor.App @common -p:Version=99.0.0 -o nova
+          if ($LASTEXITCODE) { throw 'publish' }
+          dotnet publish src/Corretor.App @common -p:Version=0.0.1 -o velha
+          if ($LASTEXITCODE) { throw 'publish' }
+
+          # Um GitHub de mentira, com os mesmos caminhos
+          $latest = 'site/dono/projeto/releases/latest/download'; $tag = 'site/dono/projeto/releases/download/v99.0.0'
+          New-Item -ItemType Directory -Force $latest, $tag | Out-Null
+          Compress-Archive nova/* "$tag/Corretor-win-x64.zip"
+          [ordered]@{ versao = '99.0.0'; sha256 = (Get-FileHash "$tag/Corretor-win-x64.zip").Hash; novidades = 'Teste' } |
+            ConvertTo-Json | Set-Content "$latest/versao.json" -Encoding utf8NoBOM
+          $web = Start-Process python -ArgumentList '-m','http.server','8123','--bind','127.0.0.1','--directory','site' -PassThru
+
+          Remove-Item $env:APPDATA/Corretor -Recurse -Force -ErrorAction SilentlyContinue
+          Start-Process velha/Corretor.exe -ArgumentList '--minimizado'
+          # 1 minuto até procurar, 2 parado até instalar
+          $want = (Get-Item nova/Corretor.dll, nova/Corretor.exe -ErrorAction SilentlyContinue | Select-Object -Last 1).VersionInfo.FileVersion
+          foreach ($i in 1..40) {
+            Start-Sleep 10
+            $now = (Get-Item velha/Corretor.exe).VersionInfo.FileVersion
+            if ($now -eq $want) { break }
+          }
+          "Versao no disco: $now (esperada $want)"
+          if ($now -ne $want) { throw 'Nao se atualizou' }
+          Start-Sleep 10
+          $running = Get-Process Corretor
+          "Rodando: $($running.Path)"
+          if (@($running).Count -ne 1 -or $running.Path -notlike '*velha*') { throw 'Nao reabriu direito' }
+          Stop-Process $running; Stop-Process $web
