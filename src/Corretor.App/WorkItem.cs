@@ -16,6 +16,9 @@ internal abstract record WorkItem
     public sealed record Capitalize(long Position) : WorkItem;
     /// <summary>Backspace logo depois de uma correção automática.</summary>
     public sealed record Undo : WorkItem;
+    /// <summary>Voltar uma correção automática ao que foi digitado.</summary>
+    /// <param name="ByUser">False quando fomos nós que percebemos que era um endereço ou nome de arquivo.</param>
+    public sealed record Revert(TypedWord Word, string Original, bool ByUser) : WorkItem;
     public sealed record AddWord(int PopupId) : WorkItem;
     public sealed record Dismiss : WorkItem;
 }

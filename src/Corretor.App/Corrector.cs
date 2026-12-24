@@ -77,6 +77,7 @@ internal sealed class Corrector(Settings settings, SpellEngine engine, PersonalD
                 case WorkItem.Apply apply: Apply(apply); break;
                 case WorkItem.Capitalize capitalize: Capitalize(capitalize); break;
                 case WorkItem.Undo: Undo(); break;
+                case WorkItem.Revert revert: Revert(revert); break;
                 case WorkItem.BeforeNewLine line:
                     // Uma palavra ainda sem correção certa fica como está: a sugestão não teria onde aparecer
                     if (line.Window == _window && !_skipping && !Paused) Evaluate(_buffer.Flush(), returning: false, canSuggest: false);
@@ -278,19 +279,26 @@ internal sealed class Corrector(Settings settings, SpellEngine engine, PersonalD
 
     private void Undo()
     {
-        if (_undo is not { } undo || !Revert(undo)) return;
-        _undone = undo.Word with { Text = undo.Original };
-        // Se era isso mesmo que você queria escrever, é a hora de ensinar
-        Show(_undone.Value, [undo.Word.Text], touched: false);
+        if (_undo is not { } undo) return;
+        _undo = null;
+        Revert(new WorkItem.Revert(undo.Word, undo.Original, ByUser: true));
     }
 
-    private bool Revert((TypedWord Word, string Original) undo)
+    private void Revert(WorkItem.Revert item)
     {
-        _undo = null;
-        if (_buffer.Plan(undo.Word, undo.Original, keepSpace: true) is not { } edit || !_hook.TryType(edit, _sequence)) return false;
-        _buffer.Commit(undo.Word, undo.Original, keepSpace: true);
-        _justCorrected = undo.Word with { Text = undo.Original };
-        return true;
+        if (_buffer.Plan(item.Word, item.Original, keepSpace: true) is not { } edit) return;
+        if (!_hook.TryType(edit, _sequence))
+        {
+            _queue.Add(item); // você já digitou a próxima letra: processa e tenta de novo
+            return;
+        }
+        _buffer.Commit(item.Word, item.Original, keepSpace: true);
+        _justCorrected = item.Word with { Text = item.Original };
+        if (!item.ByUser) return;
+
+        _undone = _justCorrected;
+        // Se era isso mesmo que você queria escrever, é a hora de ensinar
+        if (_buffer.IsLast(_justCorrected)) Show(_justCorrected, [item.Word.Text], touched: false);
     }
 
     /// <summary>
@@ -310,7 +318,11 @@ internal sealed class Corrector(Settings settings, SpellEngine engine, PersonalD
     private void RevertInsideAddress()
     {
         if (_undo is { } undo && _buffer.From(undo.Word) is var text && text.Length == undo.Word.Text.Length + 2
-            && text[^2] is '.' or ':' or '/' && char.IsLetterOrDigit(text[^1])) Revert(undo);
+            && text[^2] is '.' or ':' or '/' && char.IsLetterOrDigit(text[^1]))
+        {
+            _undo = null;
+            Revert(new WorkItem.Revert(undo.Word, undo.Original, ByUser: false));
+        }
     }
 
     private void ApplyTouched(TypedWord word, string replacement)

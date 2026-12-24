@@ -54,6 +54,9 @@ internal static class Program
                 });
             Check("Shift+Enter seguidos", "Oi\r\n\r\nNão ", () => { Type("oi", 60); Press(Keys.Enter, Keys.ShiftKey); Press(Keys.Enter, Keys.ShiftKey); Type("nao ", 60); });
             Check("desfazer uma vez não ensina", "A nao sei. Não, não ", () => { Type("a nao ", 60); Thread.Sleep(500); Press(Keys.Back); Type("sei. nao, nao ", 60); });
+            for (int i = 1; i <= 5; i++) // a letra colada no Backspace é o caso difícil: repete
+                Check($"desfazer e emendar a próxima letra ({i})", "A nao sei", () => { Type("a nao ", 60); Thread.Sleep(400 + i * 7); Press(Keys.Back); Type("sei", 15); });
+            Check("nome de arquivo digitado rápido", "A nao.txt ", () => Type("a nao.txt ", 20));
             Check("apagar não é recusar", "A não ", () =>
             {
                 for (int i = 0; i < 4; i++)
