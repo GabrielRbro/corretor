@@ -7,7 +7,7 @@ namespace Corretor.App;
 /// O centro do programa: consome a fila em uma thread própria, verifica as palavras,
 /// manda mostrar as sugestões e aplica a que você escolher.
 /// </summary>
-internal sealed class Corrector(Settings settings, SpellEngine engine, PersonalDictionary personal, PopupState state)
+internal sealed class Corrector(Settings settings, SpellEngine engine, PersonalDictionary personal)
 {
     private const int MaxSuggestions = 3;
     private const int TouchDelay = 200; // ms parado em uma palavra até olharmos para ela
@@ -18,6 +18,9 @@ internal sealed class Corrector(Settings settings, SpellEngine engine, PersonalD
     private FocusGuard _guard = null!;
     private CaretLocator _caret = null!;
     private CaretTextReader _reader = null!;
+    private InputHook _hook = null!;
+    private long _sequence; // última tecla que já entrou no buffer
+    private (TypedWord Word, string Original)? _undo;
     private long _lastKey = Environment.TickCount64;
 
     private nint _window;
@@ -38,9 +41,9 @@ internal sealed class Corrector(Settings settings, SpellEngine engine, PersonalD
 
     public void Post(WorkItem item) => _queue.Add(item);
 
-    public void Start(SuggestionPopup popup)
+    public void Start(SuggestionPopup popup, InputHook hook)
     {
-        _popup = popup;
+        (_popup, _hook) = (popup, hook);
         new Thread(Run) { IsBackground = true, Name = "Ortografia" }.Start();
     }
 
@@ -63,9 +66,13 @@ internal sealed class Corrector(Settings settings, SpellEngine engine, PersonalD
             }
             switch (item)
             {
-                case WorkItem.Key key: OnKey(key.Input, key.Window); break;
+                case WorkItem.Key key:
+                    _sequence = key.Sequence;
+                    OnKey(key.Input, key.Window);
+                    break;
                 case WorkItem.Accept accept when _current?.Id == accept.PopupId: OnAccept(accept.Index); break;
                 case WorkItem.Apply apply: Apply(apply); break;
+                case WorkItem.Undo: Undo(); break;
                 case WorkItem.AddWord add when _current?.Id == add.PopupId:
                     personal.Add(_current!.Word.Text);
                     HidePopup();
@@ -116,9 +123,14 @@ internal sealed class Corrector(Settings settings, SpellEngine engine, PersonalD
         foreach (var word in words)
             // Depois de Enter ou Tab a palavra já ficou para trás, em outra linha ou campo
             if (_buffer.IsLast(word) && word != _justCorrected
-                && engine.FindMistake(word.Text, _buffer.Before(word, PortugueseContext.Words), MaxSuggestions) is { } suggestions
-                && !TypedMore())
-                Show(word, suggestions, touched: false);
+                && engine.FindMistake(word.Text, _buffer.Before(word, PortugueseContext.Words), MaxSuggestions) is { } mistake)
+            {
+                // Sozinho só em palavra recém-fechada e vista desde o começo; ao voltar em uma, é você quem manda
+                if (settings.AutoCorrect && mistake.IsSure && word.StartKnown && !returning)
+                    Apply(new WorkItem.Apply(word, mistake.Suggestions[0], Automatic: true));
+                else if (!TypedMore())
+                    Show(word, mistake.Suggestions, touched: false);
+            }
     }
 
     /// <summary>Quem digita rápido já está na palavra seguinte quando a sugestão fica pronta.</summary>
@@ -131,8 +143,8 @@ internal sealed class Corrector(Settings settings, SpellEngine engine, PersonalD
         if (_reader.Read(_window) is not { } at || WordExtractor.At(at.Text, at.Caret) is not { } word) return;
 
         var previous = WordExtractor.Previous(at.Text, (int)word.Position, PortugueseContext.Words);
-        if (engine.FindMistake(word.Text, previous, MaxSuggestions) is { } suggestions && _queue.Count == 0)
-            Show(word, suggestions, touched: true);
+        if (engine.FindMistake(word.Text, previous, MaxSuggestions) is { } mistake && _queue.Count == 0)
+            Show(word, mistake.Suggestions, touched: true);
     }
 
     private void Show(TypedWord word, IReadOnlyList<string> suggestions, bool touched)
@@ -149,24 +161,37 @@ internal sealed class Corrector(Settings settings, SpellEngine engine, PersonalD
         var (_, word, suggestions, touched) = _current!;
         HidePopup();
         if (touched) ApplyTouched(word, suggestions[index]);
-        else Apply(new WorkItem.Apply(word, suggestions[index]));
+        else Apply(new WorkItem.Apply(word, suggestions[index], Automatic: false));
     }
 
     private void Apply(WorkItem.Apply item)
     {
-        // Se você digitou algo no meio tempo, primeiro processa essas teclas, para a conta fechar
-        if (_queue.Any(i => i is WorkItem.Key))
+        var (word, replacement, automatic) = item;
+        if (Native.GetForegroundWindow() != _window || _buffer.Plan(word, replacement, keepSpace: automatic) is not { } edit) return;
+
+        bool smartSpace = !automatic && settings.SmartSpace && _buffer.IsLast(word)
+            && TypingBuffer.NeedsSpace(replacement + _buffer.From(word)[word.Text.Length..].TrimEnd());
+
+        if (!_hook.TryType(edit, _sequence, smartSpace: smartSpace, canUndo: automatic))
         {
+            // Você digitou algo no meio tempo: processa essas teclas e tenta de novo, para a conta fechar
             _queue.Add(item);
             return;
         }
+        _buffer.Commit(word, replacement, keepSpace: automatic);
+        _justCorrected = word with { Text = replacement };
+        if (automatic) _undo = (_justCorrected, word.Text);
+        else engine.Learn(word.Text, replacement);
+    }
 
-        bool last = _buffer.IsLast(item.Word);
-        if (Native.GetForegroundWindow() != _window || _buffer.Replace(item.Word, item.Replacement) is not { } edit) return;
-        TextInjector.Apply(edit);
-        state.SmartSpace = settings.SmartSpace && last && _buffer.NeedsSpace;
-        _justCorrected = item.Word with { Text = item.Replacement };
-        engine.Learn(item.Word.Text, item.Replacement);
+    private void Undo()
+    {
+        if (_undo is not { } undo) return;
+        _undo = null;
+        if (_buffer.Plan(undo.Word, undo.Original, keepSpace: true) is not { } edit || !_hook.TryType(edit, _sequence)) return;
+        _buffer.Commit(undo.Word, undo.Original, keepSpace: true);
+        _justCorrected = undo.Word with { Text = undo.Original };
+        engine.Refuse(undo.Original);
     }
 
     private void ApplyTouched(TypedWord word, string replacement)
@@ -177,7 +202,7 @@ internal sealed class Corrector(Settings settings, SpellEngine engine, PersonalD
 
         string original = at.Text.Substring((int)now.Position, now.Text.Length);
         if (TypingBuffer.Difference(original, replacement) is not { } edit) return;
-        TextInjector.Apply(edit, moveRight: (int)now.Position + now.Text.Length - at.Caret);
+        if (!_hook.TryType(edit, _sequence, moveRight: (int)now.Position + now.Text.Length - at.Caret)) return;
         _buffer.Reset();
         engine.Learn(word.Text, replacement);
     }

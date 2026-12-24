@@ -10,15 +10,17 @@ internal static class Program
     {
         if (Updater.HandleArguments(args)) return;
 
-        // Duas cópias abertas corrigiriam tudo em dobro
+        // Duas cópias abertas corrigiriam tudo em dobro. A segunda só pede para a primeira mostrar a janela.
         using var single = new Mutex(true, "Corretor.UmaInstancia", out bool first);
+        using var showWindow = new EventWaitHandle(false, EventResetMode.AutoReset, "Corretor.MostrarJanela");
         if (!first)
         {
-            MessageBox.Show("O Corretor já está aberto. Procure o ícone azul ao lado do relógio.", "Corretor");
+            showWindow.Set();
             return;
         }
 
         Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
+        Application.SetColorMode(SystemColorMode.System);
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
 
@@ -32,27 +34,28 @@ internal static class Program
         }
 
         var personal = new PersonalDictionary(Settings.DictionaryPath);
-        var engine = SpellEngine.Load(Path.Combine(AppContext.BaseDirectory, "dicionarios"), personal,
-            new LearnedCorrections(Settings.LearnedPath));
+        var learned = new LearnedCorrections(Settings.LearnedPath);
+        var engine = SpellEngine.Load(Path.Combine(AppContext.BaseDirectory, "dicionarios"), personal, learned);
+        (engine.UsePortuguese, engine.UseEnglish) = (settings.Portuguese, settings.English);
 
-        // Três threads: esta (janela e ícone), a do hook e a de ortografia.
+        // Três threads: esta (janelas e ícone), a do hook e a de ortografia.
         // Assim nem a ortografia nem a interface atrasam a sua digitação.
         var state = new PopupState();
-        var corrector = new Corrector(settings, engine, personal, state);
+        var corrector = new Corrector(settings, engine, personal);
         using var popup = new SuggestionPopup(state, corrector.Post);
-        using var tray = new TrayIcon(corrector, settings);
-        corrector.Start(popup);
+        using var tray = new TrayIcon(new(settings, engine, personal, learned, corrector, new Updater()));
 
-        InputHook? hook = null;
-        var hookThread = new Thread(() =>
-        {
-            hook = new InputHook(state, corrector.Post);
-            hook.Run();
-        }) { IsBackground = true, Name = "Hook", Priority = ThreadPriority.Highest };
+        var hook = new InputHook(state, corrector.Post);
+        var hookThread = new Thread(hook.Run) { IsBackground = true, Name = "Hook", Priority = ThreadPriority.Highest };
         hookThread.Start();
+        corrector.Start(popup, hook);
+
+        ThreadPool.RegisterWaitForSingleObject(showWindow, (_, _) => popup.BeginInvoke(tray.OpenWindow), null, Timeout.Infinite, executeOnlyOnce: false);
+        // Ao ligar o PC ou depois de se atualizar, fica quieto no ícone
+        if (!args.Contains(Settings.MinimizedArgument)) tray.OpenWindow();
 
         Application.Run();
-        hook?.Stop();
+        hook.Stop();
         hookThread.Join(1000);
     }
 }

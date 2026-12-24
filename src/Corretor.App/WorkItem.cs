@@ -5,11 +5,13 @@ namespace Corretor.App;
 /// <summary>O que chega à thread de ortografia. Tudo passa pela mesma fila, então nada sai de ordem.</summary>
 internal abstract record WorkItem
 {
-    public sealed record Key(KeyInput Input, nint Window) : WorkItem;
+    public sealed record Key(KeyInput Input, nint Window, long Sequence) : WorkItem;
     /// <param name="PopupId">De qual janela veio a escolha, para não aplicar em outra palavra.</param>
     public sealed record Accept(int PopupId, int Index) : WorkItem;
-    /// <summary>Uma escolha que esperou você terminar de digitar o que já estava na fila.</summary>
-    public sealed record Apply(TypedWord Word, string Replacement) : WorkItem;
+    /// <param name="Automatic">Correção sem perguntar: mantém o espaço e pode ser desfeita com Backspace.</param>
+    public sealed record Apply(TypedWord Word, string Replacement, bool Automatic) : WorkItem;
+    /// <summary>Backspace logo depois de uma correção automática.</summary>
+    public sealed record Undo : WorkItem;
     public sealed record AddWord(int PopupId) : WorkItem;
     public sealed record Dismiss : WorkItem;
 }

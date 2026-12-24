@@ -55,7 +55,11 @@ public sealed class TypingBuffer
     }
 
     /// <summary>True se a próxima letra ficaria grudada no texto e deveria ganhar um espaço antes.</summary>
-    public bool NeedsSpace => _text.Length > 0 && (char.IsLetterOrDigit(_text[^1]) || ",.;:!?)]}\"”%".Contains(_text[^1]));
+    public static bool NeedsSpace(string text) =>
+        text.Length > 0 && (char.IsLetterOrDigit(text[^1]) || ",.;:!?)]}\"”%".Contains(text[^1]));
+
+    /// <summary>O que há da palavra até o cursor.</summary>
+    public string From(TypedWord word) => IndexOf(word) is >= 0 and var i ? _text.ToString(i, _text.Length - i) : "";
 
     /// <summary>A palavra continua lá, igual, antes do cursor?</summary>
     public bool Contains(TypedWord word) => IndexOf(word) >= 0;
@@ -71,23 +75,31 @@ public sealed class TypingBuffer
     }
 
     /// <summary>
-    /// Troca a palavra e tira os espaços depois dela, deixando o cursor colado para você seguir
-    /// com espaço ou pontuação.
-    /// Retorna null se ela não está mais lá ou se não é seguro mexer.
+    /// O que digitar no app para trocar a palavra. Não muda nada aqui: depois que o app
+    /// receber as teclas, chame <see cref="Commit"/>.
     /// </summary>
-    public Edit? Replace(TypedWord word, string replacement)
+    /// <param name="keepSpace">
+    /// False para tirar os espaços depois da palavra, deixando o cursor colado nela.
+    /// </param>
+    /// <returns>Null se ela não está mais lá ou se não é seguro mexer.</returns>
+    public Edit? Plan(TypedWord word, string replacement, bool keepSpace) =>
+        IndexOf(word) is >= 0 and var index
+            ? Difference(_text.ToString(index, _text.Length - index), After(word, index, replacement, keepSpace))
+            : null;
+
+    public void Commit(TypedWord word, string replacement, bool keepSpace)
     {
         int index = IndexOf(word);
-        if (index < 0) return null;
-
-        string before = _text.ToString(index, _text.Length - index);
-        string after = (replacement + before[word.Text.Length..]).TrimEnd();
-
-        if (Difference(before, after) is not { } edit) return null;
-
+        string after = After(word, index, replacement, keepSpace);
         _text.Length = index;
         _text.Append(after);
-        return edit;
+    }
+
+    private string After(TypedWord word, int index, string replacement, bool keepSpace)
+    {
+        int end = index + word.Text.Length;
+        string after = replacement + _text.ToString(end, _text.Length - end);
+        return keepSpace ? after : after.TrimEnd();
     }
 
     /// <summary>

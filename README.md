@@ -2,7 +2,7 @@
 
 Corretor ortográfico para qualquer app do Windows, em português e inglês. Toda a correção é local:
 nada do que você digita sai do computador. A única conexão que ele faz é perguntar ao GitHub se há
-versão nova, e dá para desligar (`"AutoUpdate": false` nas configurações).
+versão nova, e dá para desligar na página Atualizações.
 
 ## Rodar
 
@@ -13,7 +13,8 @@ Só a primeira compilação usa internet, para baixar o pacote WeCantSpell.Hunsp
 dotnet run -c Release --project src/Corretor.App
 ```
 
-Um ícone azul aparece ao lado do relógio. Digite em qualquer app: quando uma palavra parecer
+A janela de configurações abre e um ícone azul fica ao lado do relógio; fechar a janela não fecha o
+programa. Digite em qualquer app: quando uma palavra parecer
 errada, as sugestões aparecem ao lado do cursor.
 
 | Para | Faça |
@@ -24,13 +25,25 @@ errada, as sugestões aparecem ao lado do cursor.
 | Ignorar | continue digitando, aperte `Esc` ou espere 8 segundos |
 
 A correção deixa o cursor colado na palavra. Se a próxima tecla for uma letra, entra um espaço sozinho;
-se for vírgula, ponto ou espaço, não. Para desligar: `"SmartSpace": false`.
+se for vírgula, ponto ou espaço, não.
 
 Deixou um erro para trás? Clique na palavra, volte nela com as setas ou apague até encostar nela,
 e a sugestão aparece de novo.
 
-Esses atalhos só são capturados enquanto a janela está aberta. Pelo ícone dá para pausar,
-abrir o dicionário pessoal (`%APPDATA%\Corretor\dicionario.txt`), abrir as configurações e sair.
+Esses atalhos só são capturados enquanto a sugestão está na tela.
+
+## A janela
+
+- **Geral:** ligar e desligar, só sugerir ou corrigir sozinho, espaço automático, idiomas, abrir com o Windows.
+- **Meu dicionário:** suas palavras.
+- **O que ele aprendeu:** as correções que você escolheu e as que recusou.
+- **Apps ignorados:** onde ele não lê nada.
+- **Atualizações:** versão, consulta e novidades.
+
+Em "Corrigir sozinho", ele só mexe quando tem certeza; na dúvida, continua sugerindo. `Backspace` logo depois
+desfaz. Na segunda vez que você desfaz a mesma palavra, ele para de apontá-la.
+
+Tudo fica em `%APPDATA%\Corretor`.
 
 Para gerar um .exe:
 
@@ -46,16 +59,11 @@ dotnet run --project tests/Corretor.Tests
 
 ## Publicar uma versão
 
-1. Crie um repositório **público** no GitHub e envie este projeto para a branch `main`.
-   Precisa ser público porque os programas instalados consultam as Releases sem senha.
-2. Crie uma tag com o número da versão:
+1. Aumente `<Version>` em `Directory.Build.props` e envie para a `main`.
+2. No GitHub: **Actions → Publicar versão → Run workflow**.
+3. Ele roda os testes, gera o programa e cria a Release com `Corretor-win-x64.zip`.
 
-   ```
-   git tag v0.4.0
-   git push origin v0.4.0
-   ```
-
-3. O GitHub Actions roda os testes, gera o programa e cria a Release com `Corretor-win-x64.zip`.
+O repositório precisa ser público, porque os programas instalados consultam as Releases sem senha.
 
 Na primeira vez, baixe esse zip, extraia em uma pasta sua (não em Arquivos de Programas, que exige
 administrador) e abra `Corretor.exe`. Daí em diante ele se atualiza: procura versão nova a cada 6 horas,
@@ -80,12 +88,11 @@ Quem roda com `dotnet run` não recebe atualizações.
 
 Quando você clica ou anda com as setas, as teclas não bastam: `CaretTextReader` lê a palavra direto do app.
 
-`Corrector` liga tudo isso. Os passos 5 a 7 ficam em `Corretor.Core`, que não depende do Windows
+`Corrector` liga tudo isso, e a pasta `Ui` tem a janela, o ícone e a lista de sugestões. Os passos 5 a 7 ficam em `Corretor.Core`, que não depende do Windows
 e é coberto pelos testes. O resto fica em `Corretor.App`.
 
 ## Limites atuais
 
-- Ainda não corrige sozinho: você sempre escolhe.
 - O contexto só olha para trás e só funciona em português. "ele esta" é apontado; "esta" no começo
   da frase, não. Concordância é apontada em casos claros ("os menino"); nos outros, só ordena as sugestões.
 - Reencostar em uma palavra depende de o app informar o texto em volta do cursor.
@@ -93,17 +100,10 @@ e é coberto pelos testes. O resto fica em `Corretor.App`.
 - Em apps que não informam onde está o cursor, a janela abre perto do campo ou no canto do app.
 - Não vê o que é digitado em janelas abertas como administrador.
 - Campos de senha são ignorados quando o app informa ao Windows que o campo é de senha.
-  Se algum app seu não informar, inclua-o em `ExcludedApps`, em `%APPDATA%\Corretor\config.json`,
-  e reinicie o programa.
+  Se algum app seu não informar, adicione-o em Apps ignorados.
 - Nada do que você digita é gravado em disco; só ficam as palavras que você
   adicionar (`dicionario.txt`) e os pares errado/certo que você escolher (`aprendizado.txt`), ambos em
   `%APPDATA%\Corretor`. Apagar o arquivo apaga o aprendizado.
-
-## Próximas etapas
-
-1. Correção automática, com desfazer, escolhida nas configurações.
-2. Aprender com as correções recusadas.
-3. Tela de configurações e iniciar com o Windows.
 
 ## Licenças de terceiros
 

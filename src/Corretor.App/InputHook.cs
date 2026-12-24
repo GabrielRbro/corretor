@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.ComponentModel;
 using System.Runtime.InteropServices;
 using Corretor.Core;
@@ -13,6 +14,25 @@ internal sealed class InputHook(PopupState popup, Action<WorkItem> post)
 {
     private readonly KeyTranslator _translator = new();
     private readonly HashSet<uint> _swallowed = [];
+
+    // Suas teclas que chegaram enquanto escrevíamos uma correção
+    private readonly Queue<(Native.KBDLLHOOKSTRUCT Key, bool Up)> _held = new();
+    private bool _writing;
+
+    private sealed record Injection(Edit Edit, int MoveRight, long Sequence, bool SmartSpace, bool CanUndo)
+    {
+        public readonly ManualResetEventSlim Done = new();
+        public bool Sent, TooSoon;
+    }
+
+    private volatile Injection? _injection;
+    private long _sequence;
+
+    // Depois que o hook libera uma tecla, o Windows ainda leva um instante para entregá-la ao app.
+    // Escrever nesse intervalo poria a correção antes dela.
+    private static readonly TimeSpan SettleTime = TimeSpan.FromMilliseconds(15);
+    private long _lastKey; // relógio preciso: o TickCount só avança de 15 em 15 ms
+    private bool _smartSpace, _canUndo;
     private uint _threadId;
 
     /// <summary>Bloqueia até <see cref="Stop"/>. Hooks deste tipo exigem um loop de mensagens na thread.</summary>
@@ -26,13 +46,69 @@ internal sealed class InputHook(PopupState popup, Action<WorkItem> post)
         nint keyboardHook = Install(Native.WH_KEYBOARD_LL, keyboard, module);
         nint mouseHook = Install(Native.WH_MOUSE_LL, mouse, module);
 
-        while (Native.GetMessageW(out _, 0, 0, 0) > 0) { }
+        while (Native.GetMessageW(out var message, 0, 0, 0) > 0)
+            if (message.message == Native.WM_APP) RunInjection();
 
         Native.UnhookWindowsHookEx(keyboardHook);
         Native.UnhookWindowsHookEx(mouseHook);
         GC.KeepAlive(keyboard);
         GC.KeepAlive(mouse);
     }
+
+    /// <summary>
+    /// Digita a correção no app, a menos que você tenha digitado algo depois da tecla <paramref name="sequence"/>:
+    /// nesse caso a conta de Backspaces estaria errada e retorna false.
+    ///
+    /// Só escreve quando a última tecla já teve tempo de chegar ao app. Roda na thread do hook de propósito. Como é ela que vê cada tecla sua antes do app,
+    /// nenhuma pode se enfiar entre a conferência e o envio.
+    /// </summary>
+    /// <param name="smartSpace">Se a próxima tecla for uma letra, põe um espaço antes.</param>
+    /// <param name="canUndo">Se a próxima tecla for Backspace, desfaz.</param>
+    public bool TryType(Edit edit, long sequence, int moveRight = 0, bool smartSpace = false, bool canUndo = false)
+    {
+        while (true)
+        {
+            var wait = SettleTime - SinceLastKey();
+            if (wait > TimeSpan.Zero) Thread.Sleep((int)wait.TotalMilliseconds + 1);
+
+            var injection = new Injection(edit, moveRight, sequence, smartSpace, canUndo);
+            _injection = injection;
+            Native.PostThreadMessageW(_threadId, Native.WM_APP, 0, 0);
+            injection.Done.Wait();
+            if (!injection.TooSoon) return injection.Sent;
+        }
+    }
+
+    private TimeSpan SinceLastKey() => Stopwatch.GetElapsedTime(Interlocked.Read(ref _lastKey));
+
+    private void RunInjection()
+    {
+        if (_injection is not { } injection) return;
+        _injection = null;
+        injection.TooSoon = injection.Sequence == _sequence && SinceLastKey() < SettleTime;
+        if (injection.Sequence == _sequence && !injection.TooSoon)
+        {
+            // Antes de escrever: as teclas seguradas já devem encontrar isto ligado
+            (_smartSpace, _canUndo) = (injection.SmartSpace, injection.CanUndo);
+            Write(() => TextInjector.Apply(injection.Edit, injection.MoveRight));
+            injection.Sent = true;
+        }
+        injection.Done.Set();
+    }
+
+    /// <summary>
+    /// Com um hook como este instalado, o Windows deixa teclas suas entrarem no meio das que enviamos.
+    /// Então seguramos as que chegarem durante a escrita e devolvemos em seguida, na mesma ordem.
+    /// </summary>
+    private void Write(Action send)
+    {
+        _writing = true;
+        send();
+        while (_held.TryDequeue(out var held)) TextInjector.Replay(held.Key, held.Up);
+        _writing = false;
+    }
+
+    private void PostKey(KeyInput input, nint window) => post(new WorkItem.Key(input, window, ++_sequence));
 
     public void Stop() => Native.PostThreadMessageW(_threadId, Native.WM_QUIT, 0, 0);
 
@@ -50,6 +126,14 @@ internal sealed class InputHook(PopupState popup, Action<WorkItem> post)
         // As teclas que nós mesmos mandamos para corrigir não contam
         if (key.dwExtraInfo == TextInjector.Signature) return Native.CallNextHookEx(0, code, wParam, lParam);
 
+        if (_writing && key.dwExtraInfo != TextInjector.ReplaySignature)
+        {
+            _held.Enqueue((key, wParam is Native.WM_KEYUP or Native.WM_SYSKEYUP));
+            return 1;
+        }
+
+        Interlocked.Exchange(ref _lastKey, Stopwatch.GetTimestamp());
+
         if (wParam is Native.WM_KEYUP or Native.WM_SYSKEYUP)
             // O app não viu essa tecla descer, então também não deve vê-la subir
             return _swallowed.Remove(key.vkCode) ? 1 : Native.CallNextHookEx(0, code, wParam, lParam);
@@ -63,23 +147,32 @@ internal sealed class InputHook(PopupState popup, Action<WorkItem> post)
             return 1; // diferente de zero: a tecla não chega ao app
         }
 
+        if (_canUndo && key.vkCode == Native.VK_BACK && !TextInjector.AnyModifierDown())
+        {
+            _canUndo = false;
+            _swallowed.Add(key.vkCode);
+            post(new WorkItem.Undo());
+            return 1;
+        }
+
         nint window = Native.GetForegroundWindow();
         var inputs = _translator.Translate(key.vkCode, key.scanCode, window).ToList();
         bool startsWord = _translator.AccentPending || inputs is [{ Kind: KeyKind.Char } first, ..] && char.IsLetterOrDigit(first.Char);
 
-        bool addSpace = popup.SmartSpace && startsWord;
-        if (startsWord || inputs.Count > 0) popup.SmartSpace = false; // qualquer outra tecla desliga; Shift sozinho não
-        if (addSpace) post(new WorkItem.Key(KeyInput.Of(' '), window));
+        bool addSpace = _smartSpace && startsWord;
+        if (startsWord || inputs.Count > 0) _smartSpace = _canUndo = false; // qualquer outra tecla desliga; Shift sozinho não
+        if (addSpace) PostKey(KeyInput.Of(' '), window);
 
         foreach (var input in inputs)
         {
             if (input.Kind == KeyKind.Char) popup.TextTyped(input.Char);
-            post(new WorkItem.Key(input, window));
+            PostKey(input, window);
         }
         if (!addSpace) return Native.CallNextHookEx(0, code, wParam, lParam);
 
         // O espaço precisa chegar antes da letra. Como a letra já está a caminho, seguramos ela e mandamos as duas em ordem.
-        TextInjector.SpaceThen(key);
+        if (_writing) TextInjector.SpaceThen(key);
+        else Write(() => TextInjector.SpaceThen(key));
         return 1;
     }
 
@@ -92,9 +185,9 @@ internal sealed class InputHook(PopupState popup, Action<WorkItem> post)
             if (!popup.IsOver(mouse.pt))
             {
                 _translator.Reset();
-                popup.SmartSpace = false;
+                _smartSpace = _canUndo = false;
                 var kind = wParam == Native.WM_LBUTTONDOWN ? KeyKind.Move : KeyKind.Break;
-                post(new WorkItem.Key(new KeyInput(kind), Native.GetForegroundWindow()));
+                PostKey(new KeyInput(kind), Native.GetForegroundWindow());
             }
         }
         return Native.CallNextHookEx(0, code, wParam, lParam);

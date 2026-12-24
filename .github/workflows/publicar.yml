@@ -1,11 +1,14 @@
 # Publica uma versão nova. Para usar:
-#   git tag v0.5.0
-#   git push origin v0.5.0
+#   1. aumente <Version> em Directory.Build.props e envie para a main;
+#   2. no GitHub: Actions -> Publicar versão -> Run workflow.
 # Os programas instalados percebem a Release e se atualizam sozinhos.
 name: Publicar versão
 on:
-  push:
-    tags: ["v*.*.*"]
+  workflow_dispatch:
+    inputs:
+      novidades:
+        description: O que mudou (aparece no programa)
+        required: false
 permissions:
   contents: write
 jobs:
@@ -16,6 +19,17 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 10.0.x
+      - name: Ler a versão
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(sed -n 's:.*<Version>\(.*\)</Version>.*:\1:p' Directory.Build.props)
+          if gh release view "v$version" >/dev/null 2>&1; then
+            echo "::error::A versão $version já foi publicada. Aumente <Version> em Directory.Build.props."
+            exit 1
+          fi
+          echo "VERSION=$version" >> "$GITHUB_ENV"
       - name: Testes
         run: dotnet run -c Release --project tests/Corretor.Tests
       - name: Gerar o programa (não exige .NET instalado)
@@ -23,7 +37,7 @@ jobs:
         run: >
           dotnet publish src/Corretor.App -c Release -r win-x64 --self-contained
           -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true
-          -p:DebugType=none "-p:Version=${GITHUB_REF_NAME#v}" "-p:Repositorio=$GITHUB_REPOSITORY" -o publicado
+          -p:DebugType=none "-p:Repositorio=$GITHUB_REPOSITORY" -o publicado
       - name: Compactar
         shell: pwsh
         run: Compress-Archive -Path publicado/* -DestinationPath Corretor-win-x64.zip
@@ -31,4 +45,5 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" Corretor-win-x64.zip --title "Corretor $GITHUB_REF_NAME" --generate-notes
+          NOTES: ${{ inputs.novidades }}
+        run: gh release create "v$VERSION" Corretor-win-x64.zip --target "$GITHUB_SHA" --title "Corretor $VERSION" --notes "${NOTES:-Correções e melhorias.}"

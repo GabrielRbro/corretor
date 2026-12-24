@@ -13,5 +13,26 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 10.0.x
-      - run: dotnet run -c Release --project tests/Corretor.Tests
-      - run: dotnet build src/Corretor.App -c Release
+      - name: Testes
+        run: dotnet run -c Release --project tests/Corretor.Tests
+      - name: Gerar o programa como na publicação
+        shell: bash
+        run: >
+          dotnet publish src/Corretor.App -c Release -r win-x64 --self-contained
+          -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true
+          -p:DebugType=none "-p:Repositorio=$GITHUB_REPOSITORY" -o publicado
+      - name: Abrir o programa e ver se continua de pé
+        shell: pwsh
+        run: |
+          Get-ChildItem publicado -Recurse -File | Select-Object Length, Name
+          $p = Start-Process publicado/Corretor.exe -PassThru
+          Start-Sleep 20
+          if ($p.HasExited) {
+            Get-WinEvent -LogName Application -MaxEvents 10 | Format-List TimeCreated, ProviderName, Message
+            throw "O programa fechou sozinho (codigo $($p.ExitCode))"
+          }
+          $p.Refresh()
+          "Janela: '$($p.MainWindowTitle)', memoria: $([int]($p.WorkingSet64 / 1MB)) MB"
+          if ($p.MainWindowTitle -ne 'Corretor') { throw 'A janela nao abriu' }
+          Get-Content $env:APPDATA/Corretor/config.json
+          Stop-Process $p

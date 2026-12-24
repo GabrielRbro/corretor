@@ -9,9 +9,14 @@ internal static class TextInjector
     /// <summary>Marca as teclas que nós enviamos, para o hook não confundi-las com as suas.</summary>
     public const nuint Signature = 0x436F7272; // "Corr"
 
+    /// <summary>Marca as teclas suas que seguramos e devolvemos: estas o hook trata como suas.</summary>
+    public const nuint ReplaySignature = Signature + 1;
+
     private const ushort VK_BACK = 0x08, VK_RIGHT = 0x27, VK_PACKET = 0xE7;
     // Ctrl, Shift e Alt, esquerdos e direitos
     private static readonly ushort[] Modifiers = [0xA2, 0xA3, 0xA0, 0xA1, 0xA4, 0xA5];
+
+    public static bool AnyModifierDown() => Modifiers.Any(vk => (Native.GetAsyncKeyState(vk) & 0x8000) != 0);
 
     /// <param name="moveRight">Quantas letras andar antes, quando o cursor está no meio da palavra.</param>
     public static void Apply(Edit edit, int moveRight = 0)
@@ -45,14 +50,23 @@ internal static class TextInjector
     /// <summary>Digita um espaço e repete a tecla que você acabou de apertar (inclusive se for um acento).</summary>
     public static void SpaceThen(Native.KBDLLHOOKSTRUCT key)
     {
-        // VK_PACKET (emoji, teclado virtual) traz o caractere no lugar do scan code
-        var again = key.vkCode == VK_PACKET
-            ? Key(0, (ushort)key.scanCode, Native.KEYEVENTF_UNICODE)
-            : Key((ushort)key.vkCode, (ushort)key.scanCode, 0);
-        Send([Key(0, ' ', Native.KEYEVENTF_UNICODE), Key(0, ' ', Native.KEYEVENTF_UNICODE | Native.KEYEVENTF_KEYUP), again]);
+        Send([Key(0, ' ', Native.KEYEVENTF_UNICODE), Key(0, ' ', Native.KEYEVENTF_UNICODE | Native.KEYEVENTF_KEYUP), Again(key, up: false, Signature)]);
     }
 
-    // Tudo em uma chamada só: o Windows garante que nenhuma tecla sua entra no meio
+    /// <summary>Devolve ao Windows uma tecla sua que seguramos.</summary>
+    public static void Replay(Native.KBDLLHOOKSTRUCT key, bool up) => Send([Again(key, up, ReplaySignature)]);
+
+    private static Native.INPUT Again(Native.KBDLLHOOKSTRUCT key, bool up, nuint signature)
+    {
+        uint flags = (up ? Native.KEYEVENTF_KEYUP : 0) | (key.flags & Native.KEYEVENTF_EXTENDEDKEY);
+        // VK_PACKET (emoji, teclado virtual) traz o caractere no lugar do scan code
+        var input = key.vkCode == VK_PACKET
+            ? Key(0, (ushort)key.scanCode, flags | Native.KEYEVENTF_UNICODE)
+            : Key((ushort)key.vkCode, (ushort)key.scanCode, flags);
+        input.data.keyboard.dwExtraInfo = signature;
+        return input;
+    }
+
     private static void Send(List<Native.INPUT> inputs) =>
         Native.SendInput((uint)inputs.Count, [.. inputs], Marshal.SizeOf<Native.INPUT>());
 

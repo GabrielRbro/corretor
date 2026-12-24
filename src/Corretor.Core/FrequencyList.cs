@@ -23,9 +23,16 @@ public sealed class FrequencyList
             string plain = EditCost.RemoveAccents(l.Word.ToLowerInvariant());
             return new Entry(l.Word, plain, EditCost.LettersOf(plain), Math.Log(top / l.Count), char.IsUpper(l.Word[0]));
         }).ToArray();
-        foreach (var (word, count) in lines) _counts.TryAdd(word, count);
+        foreach (var (word, count) in lines)
+        {
+            _counts.TryAdd(word, count);
+            if (char.IsUpper(word[0])) _names.Add(word);
+        }
     }
 
+    private readonly HashSet<string> _names = new(StringComparer.OrdinalIgnoreCase);
+
+    public bool IsName(string word) => _names.Contains(word);
     public bool Contains(string word) => _counts.ContainsKey(word);
     public double Count(string word) => _counts.GetValueOrDefault(word);
 

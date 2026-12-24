@@ -54,6 +54,18 @@ public sealed class PersonalDictionary
         }
     }
 
+    public void Remove(IReadOnlyCollection<string> words)
+    {
+        var gone = words.ToHashSet(StringComparer.CurrentCultureIgnoreCase);
+        lock (_lock)
+        {
+            // Reescreve linha por linha para manter os comentários
+            File.WriteAllLines(_path, File.ReadAllLines(_path).Where(l => !gone.Contains(l.Trim())));
+            _stamp = default;
+            ReloadIfChanged();
+        }
+    }
+
     private void ReloadIfChanged()
     {
         try

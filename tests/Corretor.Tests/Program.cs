@@ -59,7 +59,7 @@ Equal("maiúsculas longas contam", "?ATENÇÃO", Type("ATENÇÃO "));
 Equal("texto longo não quebra", "sim", Type(new string('x', 300) + " sim ").Split(' ')[^1]);
 
 // Digita, corrige a primeira palavra fechada e aplica o resultado como o app faria
-string Fix(string keys, string replacement)
+string Fix(string keys, string replacement, bool keepSpace = false)
 {
     var buffer = new TypingBuffer();
     TypedWord? target = null;
@@ -71,13 +71,15 @@ string Fix(string keys, string replacement)
                  { '<' => new KeyInput(KeyKind.Backspace), '|' => new KeyInput(KeyKind.Break), _ => KeyInput.Of(c) }))
             target ??= w;
     }
-    if (buffer.Replace(target!.Value, replacement) is not { } edit) return "não mexe";
+    if (buffer.Plan(target!.Value, replacement, keepSpace) is not { } edit) return "não mexe";
+    buffer.Commit(target.Value, replacement, keepSpace);
     app = app[..^edit.Backspaces] + edit.Insert;
     // Uma segunda troca só dá certo se o buffer acompanhou a primeira
     var again = target.Value with { Text = replacement };
     return buffer.Contains(again) ? app : "buffer fora de sincronia";
 }
 Equal("corrige sem deixar espaço", "você", Fix("voce ", "você"));
+Equal("corrige sozinho e mantém o espaço", "você ", Fix("voce ", "você", keepSpace: true));
 Equal("corrige com texto depois", "você vai, né", Fix("voce vai, né", "você"));
 Equal("corrige com pontuação", "(você)!", Fix("(voce)! ", "você"));
 Equal("corrige para mais palavras", "com certeza sim", Fix("concerteza sim", "com certeza"));
@@ -94,7 +96,7 @@ string FixLate(string before, string wrong, string after, string right)
     foreach (char c in before) buffer.Process(KeyInput.Of(c));
     foreach (char c in wrong) foreach (var w in buffer.Process(KeyInput.Of(c))) target = w;
     foreach (char c in after) buffer.Process(KeyInput.Of(c));
-    var edit = buffer.Replace(target, right)!.Value;
+    var edit = buffer.Plan(target, right, false)!.Value;
     return (before + wrong + after)[..^edit.Backspaces] + edit.Insert;
 }
 
@@ -149,6 +151,8 @@ Equal("adiciona", "True", personal.Add("zapzorp").ToString());
 Equal("não duplica", "False", personal.Add("ZapZorp").ToString());
 Equal("palavra própria depois", "True", engine.Check("Zapzorp").ToString());
 First("zapzorb", "zapzorp");
+personal.Remove(["zapzorp"]);
+Equal("remove", "False True", $"{personal.Contains("zapzorp")} {File.ReadAllText(temp).StartsWith('#')}");
 File.AppendAllText(temp, "flurbo");
 Equal("percebe edição à mão", "True", engine.Check("flurbo").ToString());
 personal.Add("blorf");
@@ -168,11 +172,11 @@ string pairs = """
     serie:série amanha:amanhã memoria:memória utilziado:utilizado escrivei:escrevi pdoe:pode qeu:que uqe:que
     """;
 foreach (string w in "eu gosto muito de escrever aqui não você".Split(' ')) engine.Check(w);
-var tests = pairs.Split((char[])[' ', '\n'], StringSplitOptions.RemoveEmptyEntries).Select(p => p.Split(':')).ToList();
+var tests = pairs.Split((char[])[' ', '\n', '\r'], StringSplitOptions.RemoveEmptyEntries).Select(p => p.Split(':')).ToList();
 int first = 0, listed = 0;
 foreach (var t in tests)
 {
-    var found = engine.FindMistake(t[0]) ?? [];
+    var found = engine.FindMistake(t[0])?.Suggestions ?? [];
     if (found.FirstOrDefault() == t[1]) first++;
     else Console.WriteLine($"  {t[0]}: queria {t[1]}, veio [{string.Join(", ", found)}]{(engine.Check(t[0]) ? " (aceita)" : "")}");
     if (found.Contains(t[1])) listed++;
@@ -189,9 +193,9 @@ string clean = """
     não sei se já é hora de ir embora porque a reunião começa às oito e ninguém avisou o pessoal do escritório
     o código do site tá no github e o deploy foi feito ontem pelo pessoal de design no notebook novo
     """;
-var wrong = clean.Split((char[])[' ', '\n'], StringSplitOptions.RemoveEmptyEntries).Distinct()
+var wrong = clean.Split((char[])[' ', '\n', '\r'], StringSplitOptions.RemoveEmptyEntries).Distinct()
     .Where(w => w.Length > 1).Select(w => (w, engine.FindMistake(w))).Where(x => x.Item2 is not null).ToList();
-Equal("não marca texto certo", "", string.Join(" ", wrong.Select(x => $"{x.w}→{x.Item2!.FirstOrDefault()}")));
+Equal("não marca texto certo", "", string.Join(" ", wrong.Select(x => $"{x.w}→{x.Item2!.Suggestions.FirstOrDefault()}")));
 
 // Contexto: "palavras antes errada:certa"
 foreach (string line in """
@@ -211,20 +215,32 @@ foreach (string line in """
 {
     string[] p = line.Split(':');
     int at = p[0].LastIndexOf(' ') + 1;
-    Equal(p[0], p[1], engine.FindMistake(p[0][at..], WordExtractor.Previous(p[0], at, 3))?.FirstOrDefault() ?? "nada");
+    Equal(p[0], p[1], engine.FindMistake(p[0][at..], WordExtractor.Previous(p[0], at, 3))?.Suggestions.FirstOrDefault() ?? "nada");
 }
 foreach (string ok in "para esta|meus pais|o preço da|ele tem|a gente analise|os dois não|as três|eu vi os|só para as vezes|os lápis".Split('|'))
 {
     int at = ok.LastIndexOf(' ') + 1;
-    Equal($"contexto aceita {ok}", "", string.Join("|", engine.FindMistake(ok[at..], WordExtractor.Previous(ok, at, 3)) ?? []));
+    Equal($"contexto aceita {ok}", "", string.Join("|", engine.FindMistake(ok[at..], WordExtractor.Previous(ok, at, 3))?.Suggestions ?? []));
 }
 foreach (string pair in "VocÊ:Você NÃo:Não vocÊ:você vOCÊ:você CasA:Casa VocE:Você WhatsApp: iPhone: GitHub: PCs: minhaVariavel: YouTube: ATENÇÃO: Brasil:".Split(' '))
-    Equal($"maiúsculas em {pair.Split(':')[0]}", pair.Split(':')[1], engine.FindMistake(pair.Split(':')[0])?.FirstOrDefault() ?? "");
-Equal("barra: vê o erro da segunda", "automático", engine.FindMistake("automatico")?.FirstOrDefault() ?? "");
+    Equal($"maiúsculas em {pair.Split(':')[0]}", pair.Split(':')[1], engine.FindMistake(pair.Split(':')[0])?.Suggestions.FirstOrDefault() ?? "");
+Equal("barra: vê o erro da segunda", "automático", engine.FindMistake("automatico")?.Suggestions.FirstOrDefault() ?? "");
 
 Equal("nome desconhecido passa", "True", (engine.FindMistake("Kowalczyk") is null).ToString());
-Equal("maiúscula com erro claro não passa", "Você", engine.FindMistake("Voce")?.FirstOrDefault() ?? "");
+Equal("maiúscula com erro claro não passa", "Você", engine.FindMistake("Voce")?.Suggestions.FirstOrDefault() ?? "");
 First("asm", "mas"); First("nãoi", "não"); First("qundpo", "quando");
+// Correção automática: só com certeza
+foreach (string sure in "voce nao ja tambem ta VocÊ qaundo concerteza".Split(' ')) Equal($"certeza em {sure}", "True", engine.FindMistake(sure)?.IsSure.ToString() ?? "nem apontou");
+foreach (string unsure in "bonits asm zapzorp".Split(' ')) Equal($"dúvida em {unsure}", "False", engine.FindMistake(unsure)?.IsSure.ToString() ?? "nem apontou");
+engine.Refuse("voce");
+Equal("desfez uma vez: só sugere", "False", engine.FindMistake("voce")?.IsSure.ToString() ?? "nem apontou");
+engine.Refuse("voce");
+Equal("desfez duas vezes: aceita", "True", (engine.FindMistake("voce") is null).ToString());
+
+engine.UseEnglish = false;
+Equal("inglês desligado", "False True", $"{engine.Check("friendship")} {engine.Check("amizade")}");
+engine.UseEnglish = true;
+
 engine.Learn("asm", "as"); engine.Learn("asm", "as");
 First("asm", "as");
 

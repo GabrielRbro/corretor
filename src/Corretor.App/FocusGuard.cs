@@ -15,6 +15,7 @@ internal sealed class FocusGuard(Settings settings, IUIAutomation automation)
         try
         {
             Native.GetWindowThreadProcessId(window, out uint pid);
+            if (pid == Environment.ProcessId) return false; // a nossa própria janela
             using var process = Process.GetProcessById((int)pid);
             if (settings.ExcludedApps.Contains(process.ProcessName, StringComparer.OrdinalIgnoreCase)) return false;
 

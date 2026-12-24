@@ -2,12 +2,16 @@ namespace Corretor.Core;
 
 /// <summary>
 /// As correções que você escolheu: "asm mas 3" quer dizer que três vezes "asm" virou "mas".
-/// Guarda só esses pares, nunca frases. É um .txt: dá para ler, editar ou apagar.
+/// "asm asm 1" quer dizer que você desfez a correção automática e quis "asm" mesmo.
+/// Guarda só esses pares, nunca frases.
 /// </summary>
 public sealed class LearnedCorrections
 {
+    public readonly record struct Pair(string Wrong, string Right, int Count);
+
     private readonly string? _path;
-    private readonly Dictionary<string, Dictionary<string, int>> _choices = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Lock _lock = new(); // a janela de configurações e a ortografia usam ao mesmo tempo
+    private readonly Dictionary<(string Wrong, string Right), int> _pairs = [];
 
     /// <param name="path">Null para não gravar nada (testes).</param>
     public LearnedCorrections(string? path)
@@ -16,33 +20,55 @@ public sealed class LearnedCorrections
         if (path is null || !File.Exists(path)) return;
         foreach (string line in File.ReadLines(path))
             if (line.Split('\t') is [var wrong, var right, var count] && int.TryParse(count, out int n))
-                Of(wrong)[right] = n;
+                _pairs[(wrong, right)] = n;
     }
 
-    public int Count(string wrong, string right) =>
-        _choices.TryGetValue(wrong, out var rights) ? rights.GetValueOrDefault(right.ToLowerInvariant()) : 0;
+    public IReadOnlyList<Pair> All
+    {
+        get { lock (_lock) return _pairs.Select(p => new Pair(p.Key.Wrong, p.Key.Right, p.Value)).OrderBy(p => p.Wrong).ToList(); }
+    }
 
-    public IEnumerable<string> For(string wrong) => _choices.TryGetValue(wrong, out var rights) ? rights.Keys : [];
+    public int Count(string wrong, string right)
+    {
+        lock (_lock) return _pairs.GetValueOrDefault(Key(wrong, right));
+    }
+
+    public IReadOnlyList<string> For(string wrong)
+    {
+        wrong = wrong.ToLowerInvariant();
+        lock (_lock) return _pairs.Keys.Where(k => k.Wrong == wrong).Select(k => k.Right).ToList();
+    }
 
     public void Add(string wrong, string right)
     {
-        var rights = Of(wrong.ToLowerInvariant());
-        right = right.ToLowerInvariant();
-        rights[right] = rights.GetValueOrDefault(right) + 1;
-        if (_path is null) return;
-        try
+        lock (_lock)
         {
-            File.WriteAllLines(_path, _choices.SelectMany(c => c.Value.Select(r => $"{c.Key}\t{r.Key}\t{r.Value}")));
-        }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
-        {
-            // Continua valendo até fechar o programa; grava na próxima escolha
+            _pairs[Key(wrong, right)] = _pairs.GetValueOrDefault(Key(wrong, right)) + 1;
+            Save();
         }
     }
 
-    private Dictionary<string, int> Of(string wrong)
+    public void Remove(IEnumerable<Pair> pairs)
     {
-        if (!_choices.TryGetValue(wrong, out var rights)) _choices[wrong] = rights = [];
-        return rights;
+        lock (_lock)
+        {
+            foreach (var p in pairs) _pairs.Remove((p.Wrong, p.Right));
+            Save();
+        }
+    }
+
+    private static (string, string) Key(string wrong, string right) => (wrong.ToLowerInvariant(), right.ToLowerInvariant());
+
+    private void Save()
+    {
+        if (_path is null) return;
+        try
+        {
+            File.WriteAllLines(_path, _pairs.Select(p => $"{p.Key.Wrong}\t{p.Key.Right}\t{p.Value}"));
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            // Continua valendo até fechar o programa; grava na próxima mudança
+        }
     }
 }

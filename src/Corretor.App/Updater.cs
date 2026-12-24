@@ -20,7 +20,8 @@ internal sealed class Updater
     private static readonly string Staging = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Corretor", "atualizacao");
 
-    private sealed record Release([property: JsonPropertyName("tag_name")] string Tag, [property: JsonPropertyName("assets")] Asset[] Assets);
+    private sealed record Release([property: JsonPropertyName("tag_name")] string Tag, [property: JsonPropertyName("assets")] Asset[] Assets,
+        [property: JsonPropertyName("body")] string? Notes);
     private sealed record Asset([property: JsonPropertyName("name")] string Name,
         [property: JsonPropertyName("browser_download_url")] string Url, [property: JsonPropertyName("digest")] string? Digest);
 
@@ -32,13 +33,30 @@ internal sealed class Updater
 
     public static bool Available => Repository != "";
 
+    public static string Page => $"{Downloads}{Repository}/releases";
+
     /// <summary>Versão baixada e pronta para instalar.</summary>
     public Version? Ready { get; private set; }
+    public string Notes { get; private set; } = "";
+    public string Status { get; private set; } = "Ainda não procurei atualizações desde que abri.";
+    public bool Busy { get; private set; }
 
-    /// <returns>Uma mensagem para mostrar a quem pediu a verificação.</returns>
-    public async Task<string> CheckAsync()
+    /// <summary>Chamado na thread da interface sempre que algo acima muda.</summary>
+    public event Action? Changed;
+
+    public async Task CheckAsync()
     {
-        if (Ready is not null) return $"A versão {Ready} já foi baixada.";
+        if (Busy || Ready is not null) return;
+        (Busy, Status) = (true, "Procurando...");
+        Changed?.Invoke();
+        Status = await DownloadLatestAsync();
+        Busy = false;
+        Changed?.Invoke();
+    }
+
+    /// <returns>O que aconteceu, para mostrar na tela.</returns>
+    private async Task<string> DownloadLatestAsync()
+    {
         try
         {
             using var http = new HttpClient { Timeout = TimeSpan.FromMinutes(5) };
@@ -47,7 +65,7 @@ internal sealed class Updater
             var release = await http.GetFromJsonAsync<Release>($"{Api}{Repository}/releases/latest");
             if (release is null || !Version.TryParse(release.Tag.TrimStart('v'), out var version)) return "Não entendi a resposta do GitHub.";
             version = Normalize(version);
-            if (version <= Current) return $"Você já tem a versão mais nova ({Current}).";
+            if (version <= Current) return $"Você já tem a versão mais nova. Última consulta às {DateTime.Now:HH:mm}.";
 
             var asset = release.Assets.FirstOrDefault(a => a.Name == AssetName);
             // Só aceita arquivo do próprio projeto, e com a impressão digital que o GitHub calculou
@@ -55,6 +73,8 @@ internal sealed class Updater
                 || !asset.Url.StartsWith($"{Downloads}{Repository}/releases/download/", StringComparison.OrdinalIgnoreCase))
                 return $"A versão {version} ainda não tem um arquivo válido para baixar.";
 
+            Status = $"Baixando a versão {version}...";
+            Changed?.Invoke();
             byte[] zip = await http.GetByteArrayAsync(asset.Url);
             if (!Convert.ToHexString(SHA256.HashData(zip)).Equals(expected, StringComparison.OrdinalIgnoreCase))
                 return "O arquivo baixado veio corrompido. Vou tentar de novo mais tarde.";
@@ -63,12 +83,15 @@ internal sealed class Updater
             using var archive = new ZipArchive(new MemoryStream(zip));
             archive.ExtractToDirectory(Staging);
             Ready = version;
-            return $"A versão {version} foi baixada e entra quando você parar de digitar.";
+            Notes = release.Notes?.Trim() ?? "";
+            return $"A versão {version} já foi baixada.";
         }
         catch (Exception e) when (e is HttpRequestException or TaskCanceledException or JsonException or IOException
                                       or InvalidDataException or UnauthorizedAccessException)
         {
-            return $"Não consegui verificar agora: {e.Message}";
+            return e is HttpRequestException { StatusCode: System.Net.HttpStatusCode.NotFound }
+                ? "Nenhuma versão publicada ainda."
+                : $"Não consegui verificar agora: {e.Message}";
         }
     }
 
@@ -106,7 +129,7 @@ internal sealed class Updater
         {
             MessageBox.Show($"Não consegui instalar a atualização em:\n{target}\n\n{e.Message}", "Corretor");
         }
-        Process.Start(Path.Combine(target, "Corretor.exe"));
+        Process.Start(Path.Combine(target, "Corretor.exe"), Settings.MinimizedArgument);
         return true;
     }
 

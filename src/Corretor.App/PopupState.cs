@@ -26,11 +26,6 @@ internal sealed class PopupState
         if (char.IsLetterOrDigit(c)) _shown = null;
     }
 
-    /// <summary>
-    /// Ligado logo depois de uma correção: se a próxima tecla for uma letra, entra um espaço antes dela.
-    /// </summary>
-    public volatile bool SmartSpace;
-
     public bool IsOver(Point p) => _shown is { } s && s.Bounds.Contains(p);
 
     public WorkItem? CommandFor(uint vk)
