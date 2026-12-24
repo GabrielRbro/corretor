@@ -243,6 +243,15 @@ public sealed class TypingBuffer
     /// <summary>Espaço ou pontuação que termina uma palavra ou um atalho. A barra não: "/etc/mail" é um caminho.</summary>
     public static bool Ends(char c) => char.IsWhiteSpace(c) || c != '/' && Closers.Contains(c);
 
+    /// <summary>Um erro mais atrás que o que você acabou de digitar revelou.</summary>
+    /// <param name="ended">True se o último caractere é o espaço ou a pontuação que fechou a palavra.</param>
+    /// <param name="closed">True se a última palavra está completa.</param>
+    public (TypedWord Word, string Right)? InHindsight(bool ended, bool closed)
+    {
+        string text = _text.ToString(0, _text.Length - (ended ? 1 : 0));
+        return Hindsight.Find(text, closed) is { } fix ? (new TypedWord(fix.Word, true, _dropped + fix.Index), fix.Right) : null;
+    }
+
     /// <summary>
     /// O possível atalho que está sendo digitado, com o prefixo: "/mail". Só no começo de uma palavra,
     /// para "fulano@mail" e "site.com/mail" não contarem.

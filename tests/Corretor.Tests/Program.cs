@@ -64,6 +64,33 @@ foreach (string pair in "/mail=/mail|oi @mail=@mail|(/tel-2=/tel-2|fulano@mail=n
     Equal("nome de atalho", "mail nada", $"{Shortcuts.CleanName(" @mail ")} {Shortcuts.CleanName("meu mail") ?? "nada"}");
 }
 
+foreach (string line in """
+    até as 12:00:às
+    das 8h as 10h:às
+    As 7:30:Às
+    começa as 8 horas:às
+    as vezes eu:às
+    saiu as pressas:às
+    a casa esta fazendo:está
+    o café esta muito:está
+    não sei se da pra:dá
+    isso e muito:é
+    entre as 12:00:nada
+    entre as 10h e as 12h:nada
+    desde as 8h:nada
+    para as 14:30:nada
+    todas as vezes eu:nada
+    as vezes que:nada
+    as 12:nada
+    as 12 pessoas:nada
+    para esta em:nada
+    casas 12:00:nada
+    """.Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
+{
+    int at = line.LastIndexOf(':');
+    Equal($"retroativa: {line[..at]}", line[(at + 1)..], Hindsight.Find(line[..at], closed: true)?.Right ?? "nada");
+}
+
 string Before(string text) { int at = text.LastIndexOf(' ') + 1; return string.Join(" ", WordExtractor.Previous(text, at, 3)); }
 Equal("três anteriores", "casas duas as", Before("eu vi as duas casas bonits"));
 Equal("frase nova não olha para trás", "ele", Before("as casas. Ele esta"));

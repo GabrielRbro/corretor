@@ -100,8 +100,8 @@ e é coberto pelos testes. O resto fica em `Corretor.App`.
 
 ## Limites atuais
 
-- O contexto só olha para trás e só funciona em português. "ele esta" é apontado; "esta" no começo
-  da frase, não. Concordância é apontada em casos claros ("os menino"); nos outros, só ordena as sugestões.
+- O contexto só funciona em português e com regras escolhidas. Para trás: "ele esta", "os menino". Para a frente
+  (`Hindsight`): "as 12:00", "as vezes eu", "esta fazendo", "da pra".
 - Reencostar em uma palavra depende de o app informar o texto em volta do cursor.
 - Palavra fechada com Enter ou Tab não é corrigida: o texto já foi enviado ou o campo mudou. Com Shift+Enter é,
   no modo automático.

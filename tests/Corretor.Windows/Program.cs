@@ -53,6 +53,9 @@ internal static class Program
                     Type("ta certo", delay);
                 });
             Check("Shift+Enter seguidos", "Oi\r\n\r\nNão ", () => { Type("oi", 60); Press(Keys.Enter, Keys.ShiftKey); Press(Keys.Enter, Keys.ShiftKey); Type("nao ", 60); });
+            Check("retroativa pela hora", "Até às 12:00 ou das 8h às 10h", () => Type("ate as 12:00 ou das 8h as 10h", 50));
+            Check("retroativa rápida", "Ele diz que às vezes dá pra ir, a casa está pegando fogo ", () => Type("ele diz que as vezes da pra ir, a casa esta pegando fogo ", 25));
+            Check("retroativa com Shift+Enter", "Só às 8 horas\r\nOk", () => { Type("so as 8 horas", 50); Press(Keys.Enter, Keys.ShiftKey); Type("ok", 50); });
             Check("desfazer uma vez não ensina", "A nao sei. Não, não ", () => { Type("a nao ", 60); Thread.Sleep(500); Press(Keys.Back); Type("sei. nao, nao ", 60); });
             for (int i = 1; i <= 5; i++) // a letra colada no Backspace é o caso difícil: repete
                 Check($"desfazer e emendar a próxima letra ({i})", "A nao sei", () => { Type("a nao ", 60); Thread.Sleep(400 + i * 7); Press(Keys.Back); Type("sei", 15); });
@@ -93,6 +96,7 @@ internal static class Program
         {
             Check("só sugere", "eu voce falei ", () => Type("eu voce falei ", 60));
             Check("Shift+Enter sem o modo automático", "eu nao\r\nsei", () => { Type("eu nao", 60); Press(Keys.Enter, Keys.ShiftKey); Type("sei", 60); });
+            Check("retroativa sugerida", "vou às 12:00 sim", () => { Type("vou as 12:00", 60); Thread.Sleep(900); Press(Keys.Tab); Thread.Sleep(300); Type(" sim", 60); });
             Check("Tab aceita, com espaço automático", "eu você falei", () => { Type("eu voce ", 60); Thread.Sleep(900); Press(Keys.Tab); Thread.Sleep(300); Type("falei", 60); });
             Check("vírgula sem espaço", "eu você, sim", () => { Type("eu voce ", 60); Thread.Sleep(900); Press(Keys.Tab); Thread.Sleep(300); Type(", sim", 60); });
             Check("voltar com as setas", "eu quando vou", () =>

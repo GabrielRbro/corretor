@@ -29,7 +29,7 @@ internal sealed class Corrector(Settings settings, SpellEngine engine, PersonalD
     private nint _window;
     private bool _skipping; // em um campo que não devemos ler, até o próximo espaço
     // Touched: a palavra não foi digitada agora; você voltou a encostar nela
-    private sealed record Shown(int Id, TypedWord Word, IReadOnlyList<string> Suggestions, bool Touched, bool IsShortcut = false);
+    private sealed record Shown(int Id, TypedWord Word, IReadOnlyList<string> Suggestions, bool Touched, bool IsShortcut = false, bool IsBehind = false);
     private Shown? _current;
     private bool _moved;
     private TypedWord? _justCorrected; // não reclama de novo do que você acabou de escolher
@@ -81,10 +81,13 @@ internal sealed class Corrector(Settings settings, SpellEngine engine, PersonalD
                 case WorkItem.BeforeNewLine line:
                     // Uma palavra ainda sem correção certa fica como está: a sugestão não teria onde aparecer
                     if (line.Window == _window && !_skipping && !Paused && !ExpandShortcut(_buffer.CurrentTrigger) && line.CanCorrect)
+                    {
                         Evaluate(_buffer.Flush(), returning: false, canSuggest: false);
+                        LookBehind(ended: false, closed: true, canSuggest: false);
+                    }
                     _hook.Release();
                     break;
-                case WorkItem.AddWord add when _current?.Id == add.PopupId && !_current.IsShortcut:
+                case WorkItem.AddWord add when _current?.Id == add.PopupId && !_current.IsShortcut && !_current.IsBehind:
                     personal.Add(_current!.Word.Text);
                     engine.ForgetRefusals(_current.Word.Text);
                     _undone = null;
@@ -136,14 +139,35 @@ internal sealed class Corrector(Settings settings, SpellEngine engine, PersonalD
         else if (key.Kind == KeyKind.Char) RevertInsideAddress();
 
         // Mudou a palavra ou começou a próxima: a sugestão ficou para trás
-        if (_current is { } shown && (shown.Touched || !_buffer.IsLast(shown.Word))) HidePopup();
+        if (_current is { } shown && (shown.Touched || !_buffer.Contains(shown.Word)
+            || (shown.IsBehind ? key.Kind != KeyKind.Char || char.IsLetterOrDigit(key.Char) : !_buffer.IsLast(shown.Word)))) HidePopup();
 
         // Apagou o espaço e voltou a encostar na palavra: olha para ela de novo
         if (returning && _current is null && _buffer.AtCaret is { } again) words = [again];
 
         if (ExpandShortcut(trigger)) return;
         if (_buffer.CurrentTrigger is { } typing) OfferShortcuts(typing);
-        else Evaluate(words, returning, canSuggest: true);
+        else
+        {
+            Evaluate(words, returning, canSuggest: true);
+            if (key.Kind == KeyKind.Char)
+            {
+                bool ended = TypingBuffer.Ends(key.Char);
+                LookBehind(ended, closed: ended && key.Char != ':', canSuggest: true);
+            }
+        }
+    }
+
+    /// <summary>"até as 12:00": a hora mostra que o "as" lá atrás era "às".</summary>
+    private void LookBehind(bool ended, bool closed, bool canSuggest)
+    {
+        if (engine.CurrentLanguage != Language.Portuguese || _buffer.InHindsight(ended, closed) is not { } found
+            || found.Word == _justCorrected || engine.ResistanceOf(found.Word.Text) is var resistance && resistance == Resistance.Ignore) return;
+
+        if (settings.AutoCorrect && resistance == Resistance.None)
+            Apply(new WorkItem.Apply(found.Word, found.Right, Automatic: true));
+        else if (canSuggest && _current is null && !TypedMore())
+            Show(found.Word, [found.Right], touched: false, behind: true);
     }
 
     /// <summary>"/mail" seguido de espaço ou pontuação vira o texto cadastrado.</summary>
@@ -275,29 +299,31 @@ internal sealed class Corrector(Settings settings, SpellEngine engine, PersonalD
         return WordExtractor.At(at.Text, start) is { } word && word.Position == start && word.Text.Length == selected.Trim().Length ? word : null;
     }
 
-    private void Show(TypedWord word, IReadOnlyList<string> suggestions, bool touched)
+    private void Show(TypedWord word, IReadOnlyList<string> suggestions, bool touched, bool behind = false)
     {
         var caret = _caret.Locate(_window);
         int id = ++_lastId;
-        _current = new Shown(id, word, suggestions, touched);
+        _current = new Shown(id, word, suggestions, touched, IsBehind: behind);
         Diagnostic = $"Último cursor: {_caret.LastMethod}";
-        _popup.BeginInvoke(() => _popup.ShowFor(id, word.Text, suggestions, caret));
+        // "as" já é uma palavra certa: não faz sentido oferecer o dicionário
+        _popup.BeginInvoke(() => _popup.ShowFor(id, behind ? null : word.Text, suggestions, caret));
     }
 
     private void OnAccept(int index)
     {
-        var (_, word, suggestions, touched, isShortcut) = _current!;
+        var (_, word, suggestions, touched, isShortcut, behind) = _current!;
         HidePopup();
         if (touched) ApplyTouched(word, suggestions[index]);
-        else Apply(new WorkItem.Apply(word, suggestions[index], Automatic: false, isShortcut));
+        else Apply(new WorkItem.Apply(word, suggestions[index], Automatic: false, isShortcut, KeepSpace: behind));
     }
 
     private void Apply(WorkItem.Apply item)
     {
-        var (word, replacement, automatic, isShortcut) = item;
-        if (Native.GetForegroundWindow() != _window || _buffer.Plan(word, replacement, keepSpace: automatic) is not { } edit) return;
+        var (word, replacement, automatic, isShortcut, keepSpace) = item;
+        keepSpace |= automatic;
+        if (Native.GetForegroundWindow() != _window || _buffer.Plan(word, replacement, keepSpace) is not { } edit) return;
 
-        bool smartSpace = !automatic && settings.SmartSpace && _buffer.IsLast(word)
+        bool smartSpace = !keepSpace && settings.SmartSpace && _buffer.IsLast(word)
             && TypingBuffer.NeedsSpace(replacement + _buffer.From(word)[word.Text.Length..].TrimEnd());
 
         if (!_hook.TryType(edit, _sequence, smartSpace: smartSpace, canUndo: automatic && !replacement.Any(char.IsSurrogate)))
@@ -306,7 +332,7 @@ internal sealed class Corrector(Settings settings, SpellEngine engine, PersonalD
             _queue.Add(item);
             return;
         }
-        _buffer.Commit(word, replacement, keepSpace: automatic);
+        _buffer.Commit(word, replacement, keepSpace);
         var corrected = word with { Text = replacement };
         _justCorrected = corrected;
         if (automatic) _undo = (corrected, word.Text, isShortcut);
