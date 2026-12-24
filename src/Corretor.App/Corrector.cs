@@ -32,7 +32,7 @@ internal sealed class Corrector(Settings settings, SpellEngine engine, PersonalD
     private sealed record Shown(int Id, TypedWord Word, IReadOnlyList<string> Suggestions, bool Touched, bool IsShortcut = false);
     private Shown? _current;
     private bool _moved;
-    private TypedWord _justCorrected; // não reclama de novo do que você acabou de escolher
+    private TypedWord? _justCorrected; // não reclama de novo do que você acabou de escolher
     private int _lastId;
 
     public volatile bool Paused;
@@ -140,6 +140,8 @@ internal sealed class Corrector(Settings settings, SpellEngine engine, PersonalD
         // Apagou o espaço e voltou a encostar na palavra: olha para ela de novo
         if (returning && _current is null && _buffer.AtCaret is { } again) words = [again];
 
+        // Apagou a palavra: se digitar a mesma ali, é outra vez
+        if (_justCorrected is { } old && !_buffer.Contains(old)) _justCorrected = null;
         if (ExpandShortcut(trigger)) return;
         if (_buffer.CurrentTrigger is { } typing) OfferShortcuts(typing);
         else Evaluate(words, returning, canSuggest: true);
@@ -306,8 +308,9 @@ internal sealed class Corrector(Settings settings, SpellEngine engine, PersonalD
             return;
         }
         _buffer.Commit(word, replacement, keepSpace: automatic);
-        _justCorrected = word with { Text = replacement };
-        if (automatic) _undo = (_justCorrected, word.Text, isShortcut);
+        var corrected = word with { Text = replacement };
+        _justCorrected = corrected;
+        if (automatic) _undo = (corrected, word.Text, isShortcut);
         else if (!isShortcut) engine.Learn(word.Text, replacement);
     }
 
@@ -327,12 +330,13 @@ internal sealed class Corrector(Settings settings, SpellEngine engine, PersonalD
             return;
         }
         _buffer.Commit(item.Word, item.Original, keepSpace: true);
-        _justCorrected = item.Word with { Text = item.Original };
+        var original = item.Word with { Text = item.Original };
+        _justCorrected = original;
         if (!item.ByUser) return;
 
-        _undone = _justCorrected;
+        _undone = original;
         // Se era isso mesmo que você queria escrever, é a hora de ensinar
-        if (_buffer.IsLast(_justCorrected)) Show(_justCorrected, [item.Word.Text], touched: false);
+        if (_buffer.IsLast(original)) Show(original, [item.Word.Text], touched: false);
     }
 
     /// <summary>

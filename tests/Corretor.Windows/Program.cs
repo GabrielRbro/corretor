@@ -65,7 +65,7 @@ internal static class Program
                     Type("nao ", 60);
                     Thread.Sleep(500);
                     if (i == 3) break;
-                    for (int j = 0; j < 5; j++) Press(Keys.Back); // o primeiro desfaz, os outros apagam
+                    for (int j = 0; j < 5; j++) { Press(Keys.Back); Thread.Sleep(i * 60); } // o primeiro desfaz, os outros apagam
                 }
             });
             Check("recusar várias vezes ensina", "Nao nao nao nao nao ok", () =>
