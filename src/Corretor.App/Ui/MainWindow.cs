@@ -1,10 +1,11 @@
 using System.Diagnostics;
 using Corretor.Core;
+using Shortcut = Corretor.Core.Shortcut; // o Windows Forms tem outro com o mesmo nome
 
 namespace Corretor.App;
 
 /// <summary>Tudo que a janela precisa para mostrar e mudar o programa.</summary>
-internal sealed record AppContextData(Settings Settings, SpellEngine Engine, PersonalDictionary Personal, LearnedCorrections Learned,
+internal sealed record AppContextData(Settings Settings, SpellEngine Engine, PersonalDictionary Personal, LearnedCorrections Learned, Shortcuts Shortcuts,
     Corrector Corrector, Updater Updater);
 
 /// <summary>A janela de configurações. É criada ao abrir e descartada ao fechar; o corretor segue no ícone.</summary>
@@ -35,6 +36,7 @@ internal sealed class MainWindow : Form
         [
             ("Geral", ShowGeneral),
             ("Maiúsculas", ShowCapitals),
+            ("Atalhos de texto", ShowShortcuts),
             ("Meu dicionário", ShowDictionary),
             ("O que ele aprendeu", ShowLearned),
             ("Apps ignorados", ShowApps),
@@ -172,6 +174,61 @@ internal sealed class MainWindow : Form
         for (int i = 0; i < all.Length; i++) all[i].TabIndex = i;
         foreach (var row in all.Reverse()) rows.Controls.Add(row);
         Stack("Maiúsculas", Note("O corretor põe a maiúscula enquanto você digita, tanto no modo que só sugere quanto no que corrige sozinho."), rows);
+    }
+
+    // ---------------------------------------------------------------- Atalhos de texto
+
+    private void ShowShortcuts()
+    {
+        var list = new ItemList<Shortcut>(_theme, "Atalhos de texto", "Nenhum atalho ainda. Um bom começo: nome “mail” e o seu e-mail.",
+            s => ($"@{s.Name}  ou  /{s.Name}", Corrector.Preview(s.Text)));
+        var name = Field("Nome, por exemplo: mail");
+        var text = Field("Texto que entra no lugar");
+        text.Multiline = true;
+        text.AcceptsReturn = true;
+        text.ScrollBars = ScrollBars.Vertical;
+        text.Dock = DockStyle.Fill;
+        void Refresh() => list.Show(_app.Shortcuts.All, "");
+
+        void Save()
+        {
+            if (Shortcuts.CleanName(name.Text) is not { } clean)
+            {
+                MessageBox.Show(this, "O nome só pode ter letras, números, hífen e sublinhado, sem espaços.", "Corretor");
+                name.Focus();
+                return;
+            }
+            if (text.Text.Trim().Length == 0) { text.Focus(); return; }
+            _app.Shortcuts.Set(clean, text.Text.ReplaceLineEndings("\n").Trim());
+            name.Clear();
+            text.Clear();
+            name.Focus();
+            Refresh();
+        }
+        void Remove()
+        {
+            if (list.Selected.Count == 0) return;
+            _app.Shortcuts.Remove(list.Selected.Select(s => s.Name).ToList());
+            Refresh();
+        }
+
+        var remove = new FlatButton(_theme, "Remover selecionados", Remove);
+        name.KeyDown += (_, e) => { if (e.KeyCode == Keys.Enter) { e.SuppressKeyPress = true; text.Focus(); } };
+        list.DeletePressed += Remove;
+        list.SelectionChanged += () =>
+        {
+            remove.Enabled = list.Selected.Count > 0;
+            // Escolher um da lista traz para os campos, para editar
+            if (list.Selected is not [var one]) return;
+            name.Text = one.Name;
+            text.Text = one.Text.ReplaceLineEndings(Environment.NewLine);
+        };
+
+        var textRow = new Panel { Dock = DockStyle.Top, Height = Px(84), BackColor = _theme.Back, Padding = new Padding(0, 0, 0, Px(12)) };
+        textRow.Controls.Add(text);
+        Stack("Atalhos de texto", Note("Digite @ ou / e o nome, em qualquer app. Tab completa na hora; espaço, pontuação ou Enter também. Não use para senhas: o texto fica guardado sem proteção no seu PC."),
+            FieldWithButton(name, new FlatButton(_theme, "Salvar", Save, primary: true)), textRow, list, Buttons(remove));
+        Refresh();
     }
 
     // ---------------------------------------------------------------- Meu dicionário

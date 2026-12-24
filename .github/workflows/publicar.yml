@@ -38,6 +38,13 @@ jobs:
           dotnet publish src/Corretor.App -c Release -r win-x64 --self-contained
           -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true
           -p:DebugType=none "-p:Repositorio=$GITHUB_REPOSITORY" -o publicado
+      - name: Gerar o instalador
+        shell: pwsh
+        run: |
+          $iscc = (Get-Command iscc -ErrorAction SilentlyContinue)?.Source ?? "${env:ProgramFiles(x86)}/Inno Setup 6/ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress | Out-Null }
+          & $iscc /Q "/DVersao=$env:VERSION" instalador/corretor.iss
+          if ($LASTEXITCODE) { throw 'O instalador nao foi gerado' }
       - name: Compactar
         shell: pwsh
         env:
@@ -56,4 +63,4 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           NOTES: ${{ inputs.novidades }}
-        run: gh release create "v$VERSION" Corretor-win-x64.zip versao.json --target "$GITHUB_SHA" --title "Corretor $VERSION" --notes "${NOTES:-Correções e melhorias.}"
+        run: gh release create "v$VERSION" Corretor-Instalador.exe Corretor-win-x64.zip versao.json --target "$GITHUB_SHA" --title "Corretor $VERSION" --notes "${NOTES:-Correções e melhorias.}"

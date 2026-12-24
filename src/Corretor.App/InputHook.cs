@@ -120,12 +120,12 @@ internal sealed class InputHook(PopupState popup, Action<WorkItem> post, Func<bo
     }
 
     /// <summary>Segura esta tecla e as próximas até a ortografia terminar.</summary>
-    private void Hold(Native.KBDLLHOOKSTRUCT key)
+    private void Hold(Native.KBDLLHOOKSTRUCT key, bool canCorrect)
     {
         _held.Enqueue((key, false));
         _writing = true;
         _holdTimer = Native.SetTimer(0, 0, MaxHold, 0);
-        post(new WorkItem.BeforeNewLine(Native.GetForegroundWindow()));
+        post(new WorkItem.BeforeNewLine(Native.GetForegroundWindow(), canCorrect));
     }
 
     /// <summary>Terminou de olhar a última palavra: deixa a quebra de linha passar.</summary>
@@ -161,9 +161,9 @@ internal sealed class InputHook(PopupState popup, Action<WorkItem> post, Func<bo
         }
 
         if (key.vkCode == Native.VK_RETURN && key.dwExtraInfo != TextInjector.ReplaySignature && wParam == Native.WM_KEYDOWN
-            && Down(Native.VK_SHIFT) && !Down(Native.VK_CONTROL) && !Down(Native.VK_MENU) && correctsAlone())
+            && !Down(Native.VK_CONTROL) && !Down(Native.VK_MENU) && (popup.AtShortcut || Down(Native.VK_SHIFT) && correctsAlone()))
         {
-            Hold(key);
+            Hold(key, canCorrect: Down(Native.VK_SHIFT) && correctsAlone());
             return 1;
         }
 

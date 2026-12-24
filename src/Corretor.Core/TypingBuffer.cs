@@ -240,6 +240,26 @@ public sealed class TypingBuffer
         }
     }
 
+    /// <summary>Espaço ou pontuação que termina uma palavra ou um atalho. A barra não: "/etc/mail" é um caminho.</summary>
+    public static bool Ends(char c) => char.IsWhiteSpace(c) || c != '/' && Closers.Contains(c);
+
+    /// <summary>
+    /// O possível atalho que está sendo digitado, com o prefixo: "/mail". Só no começo de uma palavra,
+    /// para "fulano@mail" e "site.com/mail" não contarem.
+    /// </summary>
+    public TypedWord? CurrentTrigger
+    {
+        get
+        {
+            int start = _text.Length;
+            while (start > 0 && Shortcuts.IsNameChar(_text[start - 1])) start--;
+            if (start == 0 || start == _text.Length || !Shortcuts.Prefixes.Contains(_text[start - 1])) return null;
+            start--;
+            if (start > 0 && !char.IsWhiteSpace(_text[start - 1]) && !"([{\"'“‘".Contains(_text[start - 1])) return null;
+            return new TypedWord(_text.ToString(start, _text.Length - start), true, _dropped + start);
+        }
+    }
+
     /// <summary>Entrega a palavra em andamento como se ela tivesse terminado, sem digitar nada.</summary>
     public IReadOnlyList<TypedWord> Flush() => EndsInLetter ? CloseChunk() : [];
 

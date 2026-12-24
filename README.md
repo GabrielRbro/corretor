@@ -36,6 +36,7 @@ Esses atalhos só são capturados enquanto a sugestão está na tela.
 
 - **Geral:** ligar e desligar, só sugerir ou corrigir sozinho, espaço automático, idiomas, abrir com o Windows.
 - **Maiúsculas:** automáticas depois de ponto, em linhas novas e em nomes próprios.
+- **Atalhos de texto:** `@mail` ou `/mail` vira o seu e-mail; cadastre quantos quiser.
 - **Meu dicionário:** suas palavras.
 - **O que ele aprendeu:** as correções que você escolheu e as que recusou.
 - **Apps ignorados:** onde ele não lê nada.
@@ -64,14 +65,17 @@ dotnet run --project tests/Corretor.Tests
 
 1. Aumente `<Version>` em `Directory.Build.props` e envie para a `main`.
 2. No GitHub: **Actions → Publicar versão → Run workflow**.
-3. Ele roda os testes, gera o programa e cria a Release com `Corretor-win-x64.zip` e `versao.json`, que os programas instalados consultam.
+3. Ele roda os testes, gera o programa e cria a Release.
 
 O repositório precisa ser público, porque os programas instalados consultam as Releases sem senha.
 
-Na primeira vez, baixe esse zip, extraia em uma pasta sua (não em Arquivos de Programas, que exige
-administrador) e abra `Corretor.exe`. Daí em diante ele se atualiza: procura versão nova a cada 6 horas,
-baixa, confere a impressão digital do arquivo e troca quando você passa 2 minutos sem digitar.
-Quem roda com `dotnet run` não recebe atualizações.
+A Release sai com três arquivos: `Corretor-Instalador.exe`, para instalar; `Corretor-win-x64.zip`, que as
+atualizações baixam; e `versao.json`, que os programas instalados consultam.
+
+O instalador (`instalador/corretor.iss`, Inno Setup) põe o programa em `%LOCALAPPDATA%\Programs\Corretor`, sem
+pedir administrador. Daí em diante ele se atualiza: procura versão nova a cada 6 horas, baixa, confere a
+impressão digital do arquivo e troca quando você passa 2 minutos sem digitar. Quem roda com `dotnet run` não
+recebe atualizações.
 
 ## O caminho de uma tecla
 

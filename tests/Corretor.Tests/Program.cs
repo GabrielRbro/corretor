@@ -53,6 +53,17 @@ Equal("barra fecha a palavra", "?um inteligente", Type("um inteligente/"));
 Equal("barra separa duas palavras", "?um inteligente automatico fim", Type("um inteligente/automatico fim "));
 Equal("barra técnica", "?veja https", Type("veja /ajuda https://site a/b/c/d "));
 
+string Trigger(string typed) { var b = new TypingBuffer(); foreach (char c in typed) b.Process(KeyInput.Of(c)); return b.CurrentTrigger?.Text ?? "nada"; }
+foreach (string pair in "/mail=/mail|oi @mail=@mail|(/tel-2=/tel-2|fulano@mail=nada|site.com/mail=nada|/etc/mail=nada|/=nada|/mail =nada|mail=nada".Split('|'))
+    Equal($"atalho em {pair}", pair.Split('=')[1], Trigger(pair.Split('=')[0]));
+{
+    var all = new Shortcuts(null);
+    all.Set("mail", "a@b.com"); all.Set("mail2", "c@d.com"); all.Set("tel", "123");
+    Equal("acha atalho", "a@b.com a@b.com nada", $"{all.Find("/mail")?.Text} {all.Find("@MAIL")?.Text} {all.Find("/ma")?.Text ?? "nada"}");
+    Equal("completa atalho", "mail mail2", string.Join(" ", all.StartingWith("/ma").Select(x => x.Name)));
+    Equal("nome de atalho", "mail nada", $"{Shortcuts.CleanName(" @mail ")} {Shortcuts.CleanName("meu mail") ?? "nada"}");
+}
+
 string Before(string text) { int at = text.LastIndexOf(' ') + 1; return string.Join(" ", WordExtractor.Previous(text, at, 3)); }
 Equal("três anteriores", "casas duas as", Before("eu vi as duas casas bonits"));
 Equal("frase nova não olha para trás", "ele", Before("as casas. Ele esta"));

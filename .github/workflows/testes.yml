@@ -38,6 +38,32 @@ jobs:
           Stop-Process $p
       - name: Digitar de verdade com ele aberto
         run: dotnet run -c Release --project tests/Corretor.Windows -- publicado/Corretor.exe
+      - name: Instalar, abrir e desinstalar
+        shell: pwsh
+        run: |
+          $iscc = (Get-Command iscc -ErrorAction SilentlyContinue)?.Source ?? "${env:ProgramFiles(x86)}/Inno Setup 6/ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress | Out-Null }
+          & $iscc /Q /DVersao=1.2.3 instalador/corretor.iss
+          if ($LASTEXITCODE) { throw 'O instalador nao foi gerado' }
+          Start-Process ./Corretor-Instalador.exe -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/LOG=instalar.log' -Wait
+          $exe = "$env:LOCALAPPDATA/Programs/Corretor/Corretor.exe"
+          if (-not (Test-Path $exe)) { Get-Content instalar.log -Tail 40; throw 'Nao instalou' }
+          if (-not (Test-Path "$env:APPDATA/Microsoft/Windows/Start Menu/Programs/Corretor.lnk")) { throw 'Sem menu Iniciar' }
+          $run = 'HKCU:/Software/Microsoft/Windows/CurrentVersion/Run'
+          "Abre com o Windows: $((Get-ItemProperty $run).Corretor)"
+          Start-Process $exe -ArgumentList '--minimizado'; Start-Sleep 12
+          if (-not (Get-Process Corretor -ErrorAction SilentlyContinue)) { throw 'Instalado, mas nao abre' }
+          $app = Get-ItemProperty 'HKCU:/Software/Microsoft/Windows/CurrentVersion/Uninstall/*' | Where-Object DisplayName -eq 'Corretor'
+          "Em Aplicativos instalados: $($app.DisplayName) $($app.DisplayVersion)"
+          if ($app.DisplayVersion -eq '1.2.3') { throw 'A versao mostrada nao acompanhou o programa' }
+          # De novo por cima, com ele aberto
+          Start-Process ./Corretor-Instalador.exe -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES' -Wait
+          Start-Process "$env:LOCALAPPDATA/Programs/Corretor/unins000.exe" -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES' -Wait
+          Start-Sleep 4
+          if (Test-Path $exe) { throw 'Nao desinstalou' }
+          if ((Get-ItemProperty $run).Corretor) { throw 'Sobrou o abrir com o Windows' }
+          if (-not (Test-Path $env:APPDATA/Corretor/config.json)) { throw 'Apagou os dados sem perguntar' }
+          'Instalador certo.'
       - name: Atualizar de verdade, de uma versão velha para uma nova
         shell: pwsh
         run: |

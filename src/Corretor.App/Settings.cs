@@ -12,6 +12,7 @@ internal sealed class Settings
     public static string FilePath { get; } = Path.Combine(Folder, "config.json");
     public static string DictionaryPath { get; } = Path.Combine(Folder, "dicionario.txt");
     public static string LearnedPath { get; } = Path.Combine(Folder, "aprendizado.txt");
+    public static string ShortcutsPath { get; } = Path.Combine(Folder, "atalhos.json");
 
     private static readonly JsonSerializerOptions Json = new()
     {
@@ -72,6 +73,23 @@ internal sealed class Settings
 
     private const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
     public const string MinimizedArgument = "--minimizado";
+
+    /// <summary>
+    /// Depois de instalar por cima de uma cópia que rodava de outra pasta, faz o Windows abrir esta,
+    /// e mantém a versão mostrada em Aplicativos instalados igual à de verdade.
+    /// </summary>
+    public static void MatchInstallation()
+    {
+        using var uninstall = Registry.CurrentUser.OpenSubKey(
+            @"Software\Microsoft\Windows\CurrentVersion\Uninstall\{7C1E1B0E-6C0B-4E0B-9B57-2F0C6A3D5E11}_is1", writable: true);
+        if (uninstall?.GetValue("InstallLocation") is not string folder
+            || !Path.TrimEndingDirectorySeparator(folder).Equals(Path.TrimEndingDirectorySeparator(AppContext.BaseDirectory), StringComparison.OrdinalIgnoreCase)) return;
+        uninstall.SetValue("DisplayVersion", Updater.Current.ToString());
+        uninstall.SetValue("DisplayName", "Corretor");
+
+        using var run = Registry.CurrentUser.OpenSubKey(RunKey);
+        if (run?.GetValue("Corretor") is not null && !StartsWithWindows) StartsWithWindows = true;
+    }
 
     public static bool StartsWithWindows
     {

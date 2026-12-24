@@ -12,7 +12,7 @@ internal static class TextInjector
     /// <summary>Marca as teclas suas que seguramos e devolvemos: estas o hook trata como suas.</summary>
     public const nuint ReplaySignature = Signature + 1;
 
-    private const ushort VK_BACK = 0x08, VK_RIGHT = 0x27, VK_PACKET = 0xE7, VK_LSHIFT = 0xA0, VK_RSHIFT = 0xA1;
+    private const ushort VK_BACK = 0x08, VK_RIGHT = 0x27, VK_RETURN = 0x0D, VK_PACKET = 0xE7, VK_LSHIFT = 0xA0, VK_RSHIFT = 0xA1;
     // Ctrl, Shift e Alt, esquerdos e direitos
     private static readonly ushort[] Modifiers = [0xA2, 0xA3, 0xA0, 0xA1, 0xA4, 0xA5];
 
@@ -39,6 +39,12 @@ internal static class TextInjector
         }
         foreach (char c in edit.Insert)
         {
+            if (c == '\n')
+            {
+                // Um Enter enviaria a mensagem em muitos apps
+                inputs.AddRange([Key(VK_LSHIFT, 0x2A, 0), Key(VK_RETURN, 0x1C, 0), Key(VK_RETURN, 0x1C, Native.KEYEVENTF_KEYUP), Key(VK_LSHIFT, 0x2A, Native.KEYEVENTF_KEYUP)]);
+                continue;
+            }
             inputs.Add(Key(0, c, Native.KEYEVENTF_UNICODE));
             inputs.Add(Key(0, c, Native.KEYEVENTF_UNICODE | Native.KEYEVENTF_KEYUP));
         }

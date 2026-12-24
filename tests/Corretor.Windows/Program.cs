@@ -76,6 +76,19 @@ internal static class Program
             Check("desfazer", "A voce ", () => { Type("a voce ", 60); Thread.Sleep(600); Press(Keys.Back); });
         }
 
+        // Atalhos valem até no modo que só sugere
+        using (Start(autoCorrect: false, capitals: false, shortcuts: """[{"Name":"mail","Text":"fulano@exemplo.com"},{"Name":"end","Text":"Rua A, 10\nSao Paulo"}]"""))
+        {
+            Check("atalho com espaço", "escreva para fulano@exemplo.com ok", () => Type("escreva para /mail ok", 60));
+            Check("atalho com arroba e pontuação", "fulano@exemplo.com, ou (fulano@exemplo.com).", () => Type("@mail, ou (/mail).", 40));
+            Check("atalho digitado rápido", "sim fulano@exemplo.com e fulano@exemplo.com fim", () => Type("sim /mail e @mail fim", 20));
+            Check("Tab completa o atalho", "fulano@exemplo.com agora", () => { Type("/ma", 60); Thread.Sleep(900); Press(Keys.Tab); Thread.Sleep(300); Type("agora", 60); });
+            Check("Enter espera o atalho", "fulano@exemplo.com\r\nfim", () => { Type("/mail", 60); Thread.Sleep(300); Press(Keys.Enter); Type("fim", 60); });
+            Check("atalho com duas linhas", "Rua A, 10\r\nSao Paulo fim", () => Type("/end fim", 60));
+            Check("desfazer atalho", "/mail ", () => { Type("/mail ", 60); Thread.Sleep(500); Press(Keys.Back); });
+            Check("não é atalho", "x@mail a/mail /foo /mailx ", () => Type("x@mail a/mail /foo /mailx ", 60));
+        }
+
         using (Start(autoCorrect: false, capitals: false))
         {
             Check("só sugere", "eu voce falei ", () => Type("eu voce falei ", 60));
@@ -124,10 +137,11 @@ internal static class Program
         public void Dispose() { process.Kill(); process.WaitForExit(); process.Dispose(); Thread.Sleep(500); }
     }
 
-    private static Running Start(bool autoCorrect, bool capitals)
+    private static Running Start(bool autoCorrect, bool capitals, string? shortcuts = null)
     {
         Directory.CreateDirectory(Data);
         foreach (string file in Directory.GetFiles(Data)) File.Delete(file);
+        if (shortcuts is not null) File.WriteAllText(Path.Combine(Data, "atalhos.json"), shortcuts);
         string caps = capitals ? "true" : "false";
         File.WriteAllText(Path.Combine(Data, "config.json"),
             $$"""{ "AutoCorrect": {{(autoCorrect ? "true" : "false")}}, "AutoUpdate": false, "CapitalizeSentences": {{caps}}, "CapitalizeLines": {{caps}}, "CapitalizeNames": {{caps}} }""");

@@ -24,7 +24,11 @@ internal sealed class PopupState
     public void TextTyped(char c)
     {
         if (char.IsLetterOrDigit(c)) _shown = null;
+        AtShortcut = false; // se ainda for, a outra thread liga de novo em seguida
     }
+
+    /// <summary>O que está digitado é exatamente um atalho de texto: até o Enter precisa esperar por ele.</summary>
+    public volatile bool AtShortcut;
 
     public bool IsOver(Point p) => _shown is { } s && s.Bounds.Contains(p);
 

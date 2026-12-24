@@ -7,7 +7,7 @@ namespace Corretor.App;
 /// O centro do programa: consome a fila em uma thread própria, verifica as palavras,
 /// manda mostrar as sugestões e aplica a que você escolher.
 /// </summary>
-internal sealed class Corrector(Settings settings, SpellEngine engine, PersonalDictionary personal)
+internal sealed class Corrector(Settings settings, SpellEngine engine, PersonalDictionary personal, Shortcuts shortcuts, PopupState state)
 {
     private const int MaxSuggestions = 3;
     private const int TouchDelay = 200; // ms parado em uma palavra até olharmos para ela
@@ -20,7 +20,7 @@ internal sealed class Corrector(Settings settings, SpellEngine engine, PersonalD
     private CaretTextReader _reader = null!;
     private InputHook _hook = null!;
     private long _sequence; // última tecla que já entrou no buffer
-    private (TypedWord Word, string Original)? _undo;
+    private (TypedWord Word, string Original, bool IsShortcut)? _undo;
     // Desfeita, mas ainda não sabemos se foi recusa ou só um Backspace: depende do que você fizer em seguida
     private TypedWord? _undone;
     private long _capitalized = -1; // onde pusemos a última maiúscula de começo de frase
@@ -29,7 +29,7 @@ internal sealed class Corrector(Settings settings, SpellEngine engine, PersonalD
     private nint _window;
     private bool _skipping; // em um campo que não devemos ler, até o próximo espaço
     // Touched: a palavra não foi digitada agora; você voltou a encostar nela
-    private sealed record Shown(int Id, TypedWord Word, IReadOnlyList<string> Suggestions, bool Touched);
+    private sealed record Shown(int Id, TypedWord Word, IReadOnlyList<string> Suggestions, bool Touched, bool IsShortcut = false);
     private Shown? _current;
     private bool _moved;
     private TypedWord _justCorrected; // não reclama de novo do que você acabou de escolher
@@ -80,10 +80,11 @@ internal sealed class Corrector(Settings settings, SpellEngine engine, PersonalD
                 case WorkItem.Revert revert: Revert(revert); break;
                 case WorkItem.BeforeNewLine line:
                     // Uma palavra ainda sem correção certa fica como está: a sugestão não teria onde aparecer
-                    if (line.Window == _window && !_skipping && !Paused) Evaluate(_buffer.Flush(), returning: false, canSuggest: false);
+                    if (line.Window == _window && !_skipping && !Paused && !ExpandShortcut(_buffer.CurrentTrigger) && line.CanCorrect)
+                        Evaluate(_buffer.Flush(), returning: false, canSuggest: false);
                     _hook.Release();
                     break;
-                case WorkItem.AddWord add when _current?.Id == add.PopupId:
+                case WorkItem.AddWord add when _current?.Id == add.PopupId && !_current.IsShortcut:
                     personal.Add(_current!.Word.Text);
                     engine.ForgetRefusals(_current.Word.Text);
                     _undone = null;
@@ -126,6 +127,7 @@ internal sealed class Corrector(Settings settings, SpellEngine engine, PersonalD
         bool newWord = _buffer.AtWordStart;
         bool returning = key.Kind == KeyKind.Backspace && !_buffer.EndsInLetter;
         if (key.Kind == KeyKind.Enter) SettleUndo(); // o buffer vai esquecer a linha
+        var trigger = key.Kind == KeyKind.Char && TypingBuffer.Ends(key.Char) ? _buffer.CurrentTrigger : null;
         var words = _buffer.Process(key);
 
         if (key.Kind == KeyKind.Char && char.IsLetter(key.Char)) CheckStart(newWord);
@@ -138,7 +140,39 @@ internal sealed class Corrector(Settings settings, SpellEngine engine, PersonalD
         // Apagou o espaço e voltou a encostar na palavra: olha para ela de novo
         if (returning && _current is null && _buffer.AtCaret is { } again) words = [again];
 
-        Evaluate(words, returning, canSuggest: true);
+        if (ExpandShortcut(trigger)) return;
+        if (_buffer.CurrentTrigger is { } typing) OfferShortcuts(typing);
+        else Evaluate(words, returning, canSuggest: true);
+    }
+
+    /// <summary>"/mail" seguido de espaço ou pontuação vira o texto cadastrado.</summary>
+    private bool ExpandShortcut(TypedWord? trigger)
+    {
+        if (trigger is not { } word || shortcuts.Find(word.Text) is not { } shortcut) return false;
+        HidePopup();
+        Apply(new WorkItem.Apply(word, shortcut.Text, Automatic: true, IsShortcut: true));
+        return true;
+    }
+
+    /// <summary>Enquanto você digita "/ma", mostra os atalhos que começam assim. Tab completa.</summary>
+    private void OfferShortcuts(TypedWord typing)
+    {
+        var matches = shortcuts.StartingWith(typing.Text).Take(MaxSuggestions).ToList();
+        state.AtShortcut = matches.Count > 0 && matches[0].Name.Length == typing.Text.Length - 1 && _queue.Count == 0;
+        if (matches.Count == 0) { HidePopup(); return; }
+        if (TypedMore()) return;
+
+        var caret = _caret.Locate(_window);
+        int id = ++_lastId;
+        _current = new Shown(id, typing, matches.Select(m => m.Text).ToList(), Touched: false, IsShortcut: true);
+        var labels = matches.Select(m => $"{typing.Text[0]}{m.Name}   {Preview(m.Text)}").ToList();
+        _popup.BeginInvoke(() => _popup.ShowFor(id, null, labels, caret));
+    }
+
+    public static string Preview(string text)
+    {
+        string line = text.ReplaceLineEndings(" ");
+        return line.Length <= 48 ? line : line[..47] + "…";
     }
 
     /// <param name="returning">Você voltou à palavra apagando, em vez de terminá-la agora.</param>
@@ -251,21 +285,21 @@ internal sealed class Corrector(Settings settings, SpellEngine engine, PersonalD
 
     private void OnAccept(int index)
     {
-        var (_, word, suggestions, touched) = _current!;
+        var (_, word, suggestions, touched, isShortcut) = _current!;
         HidePopup();
         if (touched) ApplyTouched(word, suggestions[index]);
-        else Apply(new WorkItem.Apply(word, suggestions[index], Automatic: false));
+        else Apply(new WorkItem.Apply(word, suggestions[index], Automatic: false, isShortcut));
     }
 
     private void Apply(WorkItem.Apply item)
     {
-        var (word, replacement, automatic) = item;
+        var (word, replacement, automatic, isShortcut) = item;
         if (Native.GetForegroundWindow() != _window || _buffer.Plan(word, replacement, keepSpace: automatic) is not { } edit) return;
 
         bool smartSpace = !automatic && settings.SmartSpace && _buffer.IsLast(word)
             && TypingBuffer.NeedsSpace(replacement + _buffer.From(word)[word.Text.Length..].TrimEnd());
 
-        if (!_hook.TryType(edit, _sequence, smartSpace: smartSpace, canUndo: automatic))
+        if (!_hook.TryType(edit, _sequence, smartSpace: smartSpace, canUndo: automatic && !replacement.Any(char.IsSurrogate)))
         {
             // Você digitou algo no meio tempo: processa essas teclas e tenta de novo, para a conta fechar
             _queue.Add(item);
@@ -273,15 +307,15 @@ internal sealed class Corrector(Settings settings, SpellEngine engine, PersonalD
         }
         _buffer.Commit(word, replacement, keepSpace: automatic);
         _justCorrected = word with { Text = replacement };
-        if (automatic) _undo = (_justCorrected, word.Text);
-        else engine.Learn(word.Text, replacement);
+        if (automatic) _undo = (_justCorrected, word.Text, isShortcut);
+        else if (!isShortcut) engine.Learn(word.Text, replacement);
     }
 
     private void Undo()
     {
         if (_undo is not { } undo) return;
         _undo = null;
-        Revert(new WorkItem.Revert(undo.Word, undo.Original, ByUser: true));
+        Revert(new WorkItem.Revert(undo.Word, undo.Original, ByUser: !undo.IsShortcut));
     }
 
     private void Revert(WorkItem.Revert item)
@@ -308,7 +342,7 @@ internal sealed class Corrector(Settings settings, SpellEngine engine, PersonalD
     private void SettleUndo()
     {
         if (_undone is { } undone && _buffer.Contains(undone)) engine.Refuse(undone.Text);
-        else if (_undo is { } undo && _buffer.Contains(undo.Word)) engine.Keep(undo.Original);
+        else if (_undo is { IsShortcut: false } undo && _buffer.Contains(undo.Word)) engine.Keep(undo.Original);
         (_undone, _undo) = (null, null);
     }
 

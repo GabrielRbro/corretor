@@ -65,10 +65,11 @@ internal sealed class SuggestionPopup : Form
         Native.DwmSetWindowAttribute(Handle, 33, 3, sizeof(int));
     }
 
-    public void ShowFor(int id, string word, IReadOnlyList<string> suggestions, Rectangle caret)
+    /// <param name="word">A palavra que pode ir para o dicionário, ou null em atalhos de texto.</param>
+    public void ShowFor(int id, string? word, IReadOnlyList<string> suggestions, Rectangle caret)
     {
         _rows = suggestions.Select((s, i) => new Row(s, i == 0 ? "Tab" : $"Ctrl+{i + 1}", new WorkItem.Accept(id, i), i == 0)).ToList();
-        _rows.Add(new Row($"Adicionar “{word}” ao dicionário", "Ctrl+0", new WorkItem.AddWord(id), false));
+        if (word is not null) _rows.Add(new Row($"Adicionar “{word}” ao dicionário", "Ctrl+0", new WorkItem.AddWord(id), false));
         _hover = -1;
         _dark = Registry.GetValue(@"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize",
             "AppsUseLightTheme", 1) is 0;

@@ -5,6 +5,7 @@
     <UseWindowsForms>true</UseWindowsForms>
     <EnableWindowsTargeting>true</EnableWindowsTargeting>
     <AssemblyName>Corretor</AssemblyName>
+    <ApplicationIcon>corretor.ico</ApplicationIcon>
     <RootNamespace>Corretor.App</RootNamespace>
     <!-- Permite rodar com um .NET mais novo que o 10 -->
     <RollForward>Major</RollForward>

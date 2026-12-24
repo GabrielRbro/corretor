@@ -25,6 +25,7 @@ internal static class Program
         Application.SetCompatibleTextRenderingDefault(false);
 
         Updater.Clean();
+        Settings.MatchInstallation();
         Settings settings;
         try { settings = Settings.Load(); }
         catch (JsonException e)
@@ -34,6 +35,7 @@ internal static class Program
         }
 
         var personal = new PersonalDictionary(Settings.DictionaryPath);
+        var shortcuts = new Shortcuts(Settings.ShortcutsPath);
         var learned = new LearnedCorrections(Settings.LearnedPath);
         var engine = SpellEngine.Load(Path.Combine(AppContext.BaseDirectory, "dicionarios"), personal, learned);
         (engine.UsePortuguese, engine.UseEnglish) = (settings.Portuguese, settings.English);
@@ -41,9 +43,9 @@ internal static class Program
         // Três threads: esta (janelas e ícone), a do hook e a de ortografia.
         // Assim nem a ortografia nem a interface atrasam a sua digitação.
         var state = new PopupState();
-        var corrector = new Corrector(settings, engine, personal);
+        var corrector = new Corrector(settings, engine, personal, shortcuts, state);
         using var popup = new SuggestionPopup(state, corrector.Post);
-        using var tray = new TrayIcon(new(settings, engine, personal, learned, corrector, new Updater()));
+        using var tray = new TrayIcon(new(settings, engine, personal, learned, shortcuts, corrector, new Updater()));
 
         var hook = new InputHook(state, corrector.Post, () => !corrector.Paused && (settings.AutoCorrect || settings.CapitalizeNames));
         var hookThread = new Thread(hook.Run) { IsBackground = true, Name = "Hook", Priority = ThreadPriority.Highest };

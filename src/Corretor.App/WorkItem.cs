@@ -6,12 +6,14 @@ namespace Corretor.App;
 internal abstract record WorkItem
 {
     public sealed record Key(KeyInput Input, nint Window, long Sequence) : WorkItem;
-    /// <summary>Shift+Enter: o hook segurou a tecla para a última palavra ser corrigida antes da quebra de linha.</summary>
-    public sealed record BeforeNewLine(nint Window) : WorkItem;
+    /// <summary>O hook segurou o Enter para resolvermos a última palavra antes dele.</summary>
+    /// <param name="CanCorrect">Shift+Enter. No Enter sozinho, só atalhos de texto: a mensagem vai ser enviada.</param>
+    public sealed record BeforeNewLine(nint Window, bool CanCorrect) : WorkItem;
     /// <param name="PopupId">De qual janela veio a escolha, para não aplicar em outra palavra.</param>
     public sealed record Accept(int PopupId, int Index) : WorkItem;
     /// <param name="Automatic">Correção sem perguntar: mantém o espaço e pode ser desfeita com Backspace.</param>
-    public sealed record Apply(TypedWord Word, string Replacement, bool Automatic) : WorkItem;
+    /// <param name="IsShortcut">Um atalho de texto, não uma correção: não há o que aprender com ele.</param>
+    public sealed record Apply(TypedWord Word, string Replacement, bool Automatic, bool IsShortcut = false) : WorkItem;
     /// <summary>Pôr maiúscula na letra que está nesta posição do que foi digitado.</summary>
     public sealed record Capitalize(long Position) : WorkItem;
     /// <summary>Backspace logo depois de uma correção automática.</summary>
