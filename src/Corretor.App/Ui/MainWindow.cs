@@ -226,7 +226,7 @@ internal sealed class MainWindow : Form
 
         var textRow = new Panel { Dock = DockStyle.Top, Height = Px(84), BackColor = _theme.Back, Padding = new Padding(0, 0, 0, Px(12)) };
         textRow.Controls.Add(text);
-        Stack("Atalhos de texto", Note("Digite @ ou / e o nome, em qualquer app. Tab completa na hora; espaço, pontuação ou Enter também. Não use para senhas: o texto fica guardado sem proteção no seu PC."),
+        Stack("Atalhos de texto", Note("Digite @ ou / e o nome, em qualquer app. Tab, espaço, pontuação ou Enter completam. Não guarde senhas aqui: o texto não é protegido."),
             FieldWithButton(name, new FlatButton(_theme, "Salvar", Save, primary: true)), textRow, list, Buttons(remove));
         Refresh();
     }
