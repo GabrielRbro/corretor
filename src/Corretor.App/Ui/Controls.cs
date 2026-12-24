@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Drawing.Drawing2D;
 
 namespace Corretor.App;
@@ -153,6 +154,7 @@ internal sealed class SettingRow : Panel
         Controls.Add(control);
     }
 
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
     public string Description
     {
         get => _description;
