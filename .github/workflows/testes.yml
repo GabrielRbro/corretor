@@ -36,3 +36,5 @@ jobs:
           if ($p.MainWindowTitle -ne 'Corretor') { throw 'A janela nao abriu' }
           Get-Content $env:APPDATA/Corretor/config.json
           Stop-Process $p
+      - name: Digitar de verdade com ele aberto
+        run: dotnet run -c Release --project tests/Corretor.Windows -- publicado/Corretor.exe

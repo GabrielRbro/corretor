@@ -1,8 +1,9 @@
-"""Gera dicionarios/concordancia.txt e dicionarios/pares_pt.txt. Só é preciso rodar para atualizar os dados.
+"""Gera dicionarios/concordancia.txt, dicionarios/pares_pt.txt e dicionarios/nomes.txt. Só é preciso rodar para atualizar os dados.
 
   python gerar_contexto.py <pasta dicionarios> <clone do MorphoBr> <clones dos UD_Portuguese-*>...
 
 concordancia.txt: palavra, gênero (m, f ou -), número (s, p ou -), "v" se também pode ser verbo, plural
+nomes.txt: nomes próprios que o dicionário também aceita em minúsculas ("maria", "brasil")
 pares_pt.txt: duas palavras seguidas e quantas vezes aparecem juntas (só pares vistos 3 vezes ou mais)
 """
 import collections, glob, re, sys
@@ -88,3 +89,48 @@ with open(f"{folder}/pares_pt.txt", "w", encoding="utf8", newline="\n") as out:
     for (a, b), n in sorted(pairs.items(), key=lambda p: (-p[1], p[0])):
         if n >= 3:
             out.write(f"{a} {b} {n}\n")
+
+# --- nomes próprios ---
+as_name, as_word = collections.Counter(), collections.Counter()
+for treebank in treebanks:
+    for path in glob.glob(f"{treebank}/*.conllu"):
+        if "-test" in path:
+            continue
+        for line in open(path, encoding="utf8"):
+            cols = line.rstrip("\n").split("\t")
+            if len(cols) < 4 or not cols[0].isdigit():
+                continue
+            form, first = cols[1], cols[0] == "1"
+            if form.islower():
+                as_word[form] += 1
+            elif form.istitle() and form.isalpha() and cols[3] == "PROPN" and not first:
+                as_name[form.lower()] += 1
+
+# Conhecidos demais para depender do acaso dos textos
+common = """
+ana maria joão josé antônio francisco carlos paulo pedro lucas luiz luís marcos gabriel rafael daniel marcelo bruno eduardo
+felipe rodrigo manoel mateus matheus andré fernando fábio leonardo gustavo guilherme leandro tiago thiago ricardo márcio
+jorge sebastião alexandre roberto edson diego vitor sérgio cláudio vinícius henrique hugo caio davi enzo murilo otávio renato
+adriana juliana márcia fernanda patrícia aline sandra camila amanda bruna jéssica letícia júlia luciana vanessa mariana gabriela
+vera larissa cláudia beatriz rita sônia renata simone luana carolina débora raquel tatiane cristina isabela helena sofia laura
+manuela valentina lívia lorena rafaela natália bianca priscila michele daniela paula tereza alice cecília eloísa
+silva souza oliveira ferreira pereira almeida nascimento carvalho araújo ribeiro gonçalves barbosa fernandes rodrigues
+brasil portugal argentina uruguai paraguai chile peru colômbia venezuela bolívia equador méxico canadá alemanha frança itália
+espanha inglaterra japão rússia índia austrália europa áfrica ásia
+brasília curitiba florianópolis salvador recife fortaleza manaus belém goiânia cuiabá maceió aracaju teresina gramado
+paraná pernambuco ceará maranhão pará amazonas goiás tocantins rondônia roraima sergipe alagoas paraíba piauí
+google microsoft facebook instagram netflix spotify android samsung motorola uber nubank
+""".split()
+# Palavras do dia a dia que também são nome: na dúvida, ficam como estão
+ambiguous = set("""
+porto alegre salvador fortaleza recife gramado natal rosa costa lima leão campos santos nascimento peru vera
+acre alfa almirante alvorada aires amaro anjos arquidiocese assine atlético barracuda bella bento brejo british bueno bureau
+cabernet cachoeira campina carneiro cascavel catar clemente comité copa correia covas cruz cuca ella espíritos evangelho falcão
+faro fausto figueira focus fontana gaga gaia ganso gazeta irma lange lemos libertadores lies light live lowe machado magazine
+magno mali mano marfim marin marques medina milan miss moreno moro mota neves nobel noel nogueira olimpíada oriente pacífico
+palmeiras pato pepe pérola pinheiro pinheiros pinto pires planalto playboy prado rego república rosário series trindade unidos
+""".split())
+
+names = {w for w, n in as_name.items() if n >= 4 and as_word[w] * 25 <= n and len(w) >= 4 and w in known} | set(common)
+with open(f"{folder}/nomes.txt", "w", encoding="utf8", newline="\n") as out:
+    out.write("\n".join(w[0].upper() + w[1:] for w in sorted(names - ambiguous)) + "\n")

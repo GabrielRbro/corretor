@@ -25,6 +25,11 @@ internal sealed class Settings
     /// <summary>Depois de uma correção, põe um espaço se você já emendar a próxima palavra.</summary>
     public bool SmartSpace { get; set; } = true;
 
+    /// <summary>Maiúscula automática: depois de ponto, em linha nova e em nomes próprios.</summary>
+    public bool CapitalizeSentences { get; set; }
+    public bool CapitalizeLines { get; set; }
+    public bool CapitalizeNames { get; set; }
+
     public bool Portuguese { get; set; } = true;
     public bool English { get; set; } = true;
 

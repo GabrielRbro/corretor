@@ -103,9 +103,12 @@ internal sealed class InputHook(PopupState popup, Action<WorkItem> post)
     private void Write(Action send)
     {
         _writing = true;
-        send();
-        while (_held.TryDequeue(out var held)) TextInjector.Replay(held.Key, held.Up);
-        _writing = false;
+        try
+        {
+            send();
+            while (_held.TryDequeue(out var held)) TextInjector.Replay(held.Key, held.Up);
+        }
+        finally { _writing = false; } // aconteça o que acontecer, o teclado não pode ficar preso
     }
 
     private void PostKey(KeyInput input, nint window) => post(new WorkItem.Key(input, window, ++_sequence));

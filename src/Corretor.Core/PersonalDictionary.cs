@@ -30,6 +30,16 @@ public sealed class PersonalDictionary
         }
     }
 
+    /// <summary>A palavra como você a cadastrou, ou null.</summary>
+    public string? Find(string word)
+    {
+        lock (_lock)
+        {
+            ReloadIfChanged();
+            return _words.TryGetValue(word, out string? own) ? own : null;
+        }
+    }
+
     public IReadOnlyCollection<string> Words
     {
         get { lock (_lock) { ReloadIfChanged(); return _words.ToArray(); } }
@@ -46,7 +56,7 @@ public sealed class PersonalDictionary
             if (_words.Contains(word)) return false;
 
             // Quem edita à mão pode ter deixado o arquivo sem quebra de linha no fim
-            string text = File.ReadAllText(_path);
+            string text = File.Exists(_path) ? File.ReadAllText(_path) : "";
             string separator = text.Length > 0 && !text.EndsWith('\n') ? "\n" : "";
             File.AppendAllText(_path, separator + word + "\n");
             ReloadIfChanged();

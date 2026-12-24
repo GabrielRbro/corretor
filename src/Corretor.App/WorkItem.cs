@@ -10,6 +10,8 @@ internal abstract record WorkItem
     public sealed record Accept(int PopupId, int Index) : WorkItem;
     /// <param name="Automatic">Correção sem perguntar: mantém o espaço e pode ser desfeita com Backspace.</param>
     public sealed record Apply(TypedWord Word, string Replacement, bool Automatic) : WorkItem;
+    /// <summary>Pôr maiúscula na letra que está nesta posição do que foi digitado.</summary>
+    public sealed record Capitalize(long Position) : WorkItem;
     /// <summary>Backspace logo depois de uma correção automática.</summary>
     public sealed record Undo : WorkItem;
     public sealed record AddWord(int PopupId) : WorkItem;

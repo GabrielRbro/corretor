@@ -93,6 +93,9 @@ internal static class Native
     [DllImport("user32", CharSet = CharSet.Unicode)]
     public static extern nint SendMessageTimeoutW(nint hwnd, uint msg, nint wParam, [Out] char[] lParam, uint flags, uint timeout, out nint result);
 
+    public const int GWL_STYLE = -16, ES_MULTILINE = 4;
+    [DllImport("user32")] public static extern int GetWindowLongW(nint hwnd, int index);
+
     // Digitar em nome do usuário
 
     public const uint KEYEVENTF_EXTENDEDKEY = 1, KEYEVENTF_KEYUP = 2, KEYEVENTF_UNICODE = 4;

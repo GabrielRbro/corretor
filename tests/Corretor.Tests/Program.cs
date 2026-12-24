@@ -226,11 +226,68 @@ foreach (string pair in "VocÊ:Você NÃo:Não vocÊ:você vOCÊ:você CasA:Casa
     Equal($"maiúsculas em {pair.Split(':')[0]}", pair.Split(':')[1], engine.FindMistake(pair.Split(':')[0])?.Suggestions.FirstOrDefault() ?? "");
 Equal("barra: vê o erro da segunda", "automático", engine.FindMistake("automatico")?.Suggestions.FirstOrDefault() ?? "");
 
+// Maiúsculas. '>' marca a palavra; o texto antes dela decide
+foreach (string line in """
+    fim. >Sentence
+    certo? >Sentence
+    boa!!! >Sentence
+    ele disse "oi." >Sentence
+    em 2024. (>Sentence
+    fim.>None
+    o Sr. >None
+    p. ex. >None
+    J. >None
+    bom... >None
+    casa, >None
+    uma >None
+    ⏎>Line
+    fim⏎  >Line
+    oi⏎- >Line
+    ⏎">Line
+    ⇥>None
+    >Unknown
+    """.Split('\n', StringSplitOptions.RemoveEmptyEntries))
+{
+    string text = line.TrimEnd('\r').Replace('⏎', '\n').Replace('⇥', '\t');
+    int at = text.LastIndexOf('>');
+    Equal($"começo: {line.Trim()}", text[(at + 1)..], SentenceStart.At(text[..at], at).ToString());
+}
+{
+    var buffer = new TypingBuffer();
+    foreach (char c in "fim. ol") buffer.Process(KeyInput.Of(c));
+    long position = buffer.CurrentPosition;
+    buffer.Process(KeyInput.Of('a'));
+    var edit = buffer.PlanCapital(position)!.Value;
+    buffer.CommitCapital(position);
+    Equal("maiúscula com texto depois", "3 Ola", $"{edit.Backspaces} {edit.Insert}");
+    buffer.Process(KeyInput.Of(' '));
+    var late = buffer.Plan(new TypedWord("ola", true, position), "olá", keepSpace: true)!.Value;
+    Equal("correção depois da maiúscula", "2 á ", $"{late.Backspaces} {late.Insert}");
+    Equal("maiúscula entra no buffer", "True", (buffer.PlanCapital(position) is null && buffer.Contains(new TypedWord("Ola", true, position))).ToString());
+}
+foreach (string line in "moro em são paulo :São Paulo|em sao paulo :São Paulo|São paulo :São Paulo|isso paulo :nada|são  paulo :nada|no rio grande do sul :Rio Grande do Sul".Split('|'))
+{
+    string[] p = line.Split(':');
+    var buffer = new TypingBuffer();
+    TypedWord last = default;
+    foreach (char c in p[0]) foreach (var w in buffer.Process(KeyInput.Of(c))) last = w;
+    Equal($"composto em {p[0]}", p[1], SpellEngine.Compounds.FirstOrDefault(n => buffer.Phrase(last, n) is not null) ?? "nada");
+}
+personal.Add("Supabase"); personal.Add("MDA");
+foreach (string pair in "gabriel:Gabriel canadá:Canadá whatsapp:WhatsApp supabase:Supabase mda:MDA londres:Londres Gabriel: rosa: ali: casa: mark: vitória: flurbo: los: will: brasil:Brasil maria:Maria joão:João curitiba:Curitiba porto: pato: mano: janeiro: português:".Split(' '))
+    Equal($"nome {pair}", pair.Split(':')[1], engine.NameCase(pair.Split(':')[0]) ?? "");
+engine.Refuse("londres");
+Equal("nome recusado", "", engine.NameCase("londres") ?? "");
+Equal("erro em começo de frase", "Quando True", engine.FindMistake("Qaundo", [], 3, startsSentence: true) is { } atStart ? $"{atStart.Suggestions[0]} {atStart.IsSure}" : "nada");
+Equal("curitiba está certo", "True", (engine.FindMistake("curitiba") is null).ToString());
+Equal("nome em começo de frase", "True", (engine.FindMistake("Kowalczyk", [], 3, startsSentence: true) is null).ToString());
+Equal("palavra certa em começo de frase", "True", (engine.FindMistake("Hoje", [], 3, startsSentence: true) is null).ToString());
+
 Equal("nome desconhecido passa", "True", (engine.FindMistake("Kowalczyk") is null).ToString());
 Equal("maiúscula com erro claro não passa", "Você", engine.FindMistake("Voce")?.Suggestions.FirstOrDefault() ?? "");
 First("asm", "mas"); First("nãoi", "não"); First("qundpo", "quando");
 // Correção automática: só com certeza
-foreach (string sure in "voce nao ja tambem ta VocÊ qaundo concerteza".Split(' ')) Equal($"certeza em {sure}", "True", engine.FindMistake(sure)?.IsSure.ToString() ?? "nem apontou");
+foreach (string sure in "joao pao canada voce nao ja tambem ta VocÊ qaundo concerteza".Split(' ')) Equal($"certeza em {sure}", "True", engine.FindMistake(sure)?.IsSure.ToString() ?? "nem apontou");
 foreach (string unsure in "bonits asm zapzorp".Split(' ')) Equal($"dúvida em {unsure}", "False", engine.FindMistake(unsure)?.IsSure.ToString() ?? "nem apontou");
 engine.Refuse("voce");
 Equal("desfez uma vez: só sugere", "False", engine.FindMistake("voce")?.IsSure.ToString() ?? "nem apontou");

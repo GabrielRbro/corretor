@@ -26,13 +26,16 @@ public sealed class FrequencyList
         foreach (var (word, count) in lines)
         {
             _counts.TryAdd(word, count);
-            if (char.IsUpper(word[0])) _names.Add(word);
+            if (char.IsUpper(word[0])) _names.TryAdd(word, word);
         }
     }
 
-    private readonly HashSet<string> _names = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, string> _names = new(StringComparer.OrdinalIgnoreCase);
 
-    public bool IsName(string word) => _names.Contains(word);
+    public bool IsName(string word) => _names.ContainsKey(word);
+
+    /// <summary>O nome próprio com a maiúscula no lugar, ou null.</summary>
+    public string? NameOf(string word) => _names.GetValueOrDefault(word);
     public bool Contains(string word) => _counts.ContainsKey(word);
     public double Count(string word) => _counts.GetValueOrDefault(word);
 

@@ -10,17 +10,19 @@ internal sealed class CaretTextReader(IUIAutomation automation)
 {
     private const int Before = 80, After = 40;
     private const int UIA_TextPatternId = 10014, UIA_ValueIsReadOnlyPropertyId = 30046;
+    private const int UIA_ControlTypePropertyId = 30003, UIA_AriaPropertiesPropertyId = 30102, UIA_DocumentControlTypeId = 50030;
 
     /// <param name="Text">O trecho em volta do cursor.</param>
     /// <param name="Caret">Onde o cursor está, dentro do trecho.</param>
-    public readonly record struct Snapshot(string Text, int Caret);
+    /// <param name="MultiLine">Campo de texto livre. Usuário, busca e e-mail costumam ter uma linha só.</param>
+    public readonly record struct Snapshot(string Text, int Caret, bool MultiLine);
 
     /// <returns>Null se o app não informa, se há texto selecionado ou se o campo não é editável.</returns>
     public Snapshot? Read(nint window)
     {
         try
         {
-            return FromEdit(window) ?? FromAutomation();
+            return FromEdit(window) ?? FromAutomation(window);
         }
         catch (Exception e) when (e is COMException or InvalidCastException or NotImplementedException
                                       or ArgumentException or UnauthorizedAccessException)
@@ -43,10 +45,11 @@ internal sealed class CaretTextReader(IUIAutomation automation)
         if (Native.SendMessageTimeoutW(focus, Native.WM_GETTEXT, buffer.Length, buffer, Native.SMTO_ABORTIFHUNG, 200, out nint length) == 0
             || start > length) return null;
         int from = Math.Max(0, start - Before), to = Math.Min((int)length, start + After);
-        return new Snapshot(new string(buffer, from, to - from), start - from);
+        return new Snapshot(new string(buffer, from, to - from), start - from,
+            (Native.GetWindowLongW(focus, Native.GWL_STYLE) & Native.ES_MULTILINE) != 0);
     }
 
-    private Snapshot? FromAutomation()
+    private Snapshot? FromAutomation(nint window)
     {
         automation.GetFocusedElement(out var element);
         if (element is null) return null;
@@ -71,6 +74,13 @@ internal sealed class CaretTextReader(IUIAutomation automation)
         caret.Clone(out var right);
         right.MoveEndpointByUnit(end, character, After, out _);
         right.GetText(-1, out string after);
-        return new Snapshot((before ?? "") + after, before?.Length ?? 0);
+
+        element.GetCurrentPropertyValue(UIA_ControlTypePropertyId, out object type);
+        element.GetCurrentPropertyValue(UIA_AriaPropertiesPropertyId, out object aria);
+        nint focus = CaretLocator.FocusInfo(window).hwndFocus;
+        bool multiLine = type is UIA_DocumentControlTypeId || aria is string s && s.Contains("multiline=true")
+            || Native.ClassName(focus).Contains("edit", StringComparison.OrdinalIgnoreCase)
+            && (Native.GetWindowLongW(focus, Native.GWL_STYLE) & Native.ES_MULTILINE) != 0;
+        return new Snapshot((before ?? "") + after, before?.Length ?? 0, multiLine);
     }
 }

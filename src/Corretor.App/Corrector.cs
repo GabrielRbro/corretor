@@ -21,6 +21,7 @@ internal sealed class Corrector(Settings settings, SpellEngine engine, PersonalD
     private InputHook _hook = null!;
     private long _sequence; // última tecla que já entrou no buffer
     private (TypedWord Word, string Original)? _undo;
+    private long _capitalized = -1; // onde pusemos a última maiúscula de começo de frase
     private long _lastKey = Environment.TickCount64;
 
     private nint _window;
@@ -72,6 +73,7 @@ internal sealed class Corrector(Settings settings, SpellEngine engine, PersonalD
                     break;
                 case WorkItem.Accept accept when _current?.Id == accept.PopupId: OnAccept(accept.Index); break;
                 case WorkItem.Apply apply: Apply(apply); break;
+                case WorkItem.Capitalize capitalize: Capitalize(capitalize); break;
                 case WorkItem.Undo: Undo(); break;
                 case WorkItem.AddWord add when _current?.Id == add.PopupId:
                     personal.Add(_current!.Word.Text);
@@ -111,8 +113,11 @@ internal sealed class Corrector(Settings settings, SpellEngine engine, PersonalD
             return;
         }
 
+        bool newWord = _buffer.AtWordStart;
         bool returning = key.Kind == KeyKind.Backspace && _buffer.AtWordStart;
         var words = _buffer.Process(key);
+
+        if (key.Kind == KeyKind.Char && char.IsLower(key.Char)) CapitalizeStart(newWord);
 
         // Mudou a palavra ou começou a próxima: a sugestão ficou para trás
         if (_current is { } shown && (shown.Touched || !_buffer.IsLast(shown.Word))) HidePopup();
@@ -122,15 +127,72 @@ internal sealed class Corrector(Settings settings, SpellEngine engine, PersonalD
 
         foreach (var word in words)
             // Depois de Enter ou Tab a palavra já ficou para trás, em outra linha ou campo
-            if (_buffer.IsLast(word) && word != _justCorrected
-                && engine.FindMistake(word.Text, _buffer.Before(word, PortugueseContext.Words), MaxSuggestions) is { } mistake)
+            if (!_buffer.IsLast(word) || word == _justCorrected) continue;
+            else if (settings.CapitalizeNames && !returning && FindCompound(word) is { } compound)
+                Apply(new WorkItem.Apply(compound.Typed, compound.Name, Automatic: true));
+            else if (engine.FindMistake(word.Text, _buffer.Before(word, PortugueseContext.Words), MaxSuggestions,
+                         _buffer.StartOf(word) != StartKind.None) is { } found)
             {
+                var mistake = found;
+                if (settings.CapitalizeNames) // "joao" vira "João" de uma vez
+                    mistake = mistake with { Suggestions = mistake.Suggestions.Select(s => engine.NameCase(s) ?? s).ToList() };
+
                 // Sozinho só em palavra recém-fechada e vista desde o começo; ao voltar em uma, é você quem manda
                 if (settings.AutoCorrect && mistake.IsSure && word.StartKnown && !returning)
                     Apply(new WorkItem.Apply(word, mistake.Suggestions[0], Automatic: true));
                 else if (!TypedMore())
                     Show(word, mistake.Suggestions, touched: false);
             }
+            else if (settings.CapitalizeNames && word.StartKnown && !returning && engine.NameCase(word.Text) is { } name)
+                Apply(new WorkItem.Apply(word, name, Automatic: true));
+    }
+
+    private (TypedWord Typed, string Name)? FindCompound(TypedWord word)
+    {
+        foreach (string name in SpellEngine.Compounds)
+            if (name.EndsWith(word.Text, StringComparison.OrdinalIgnoreCase) && _buffer.Phrase(word, name) is { } typed
+                && typed.Text != name && !engine.WasRefused(typed.Text)) return (typed, name);
+        return null;
+    }
+
+    /// <summary>Você digitou uma letra minúscula: se ela abre uma frase ou uma linha, vira maiúscula na hora.</summary>
+    private void CapitalizeStart(bool newWord)
+    {
+        long position = _buffer.CurrentPosition;
+        // Só na primeira letra da palavra ("(a" também conta), e nunca duas vezes no mesmo lugar:
+        // se você apagou a maiúscula e digitou minúscula, é minúscula que você quer
+        if (_buffer.CurrentLength != 1 || position == _capitalized) return;
+
+        var start = _buffer.StartOfCurrent;
+        // Primeira palavra depois de um clique: pergunta ao app se o campo está vazio ali
+        if (start == StartKind.Unknown && newWord && (settings.CapitalizeSentences || settings.CapitalizeLines)) start = AskStart();
+
+        if (start == StartKind.Sentence && settings.CapitalizeSentences || start == StartKind.Line && settings.CapitalizeLines)
+            Capitalize(new WorkItem.Capitalize(position));
+    }
+
+    private StartKind AskStart()
+    {
+        if (_reader.Read(_window) is not { MultiLine: true } at) return StartKind.None;
+        // Navegadores põem marcas invisíveis em campos vazios
+        string before = at.Text[..at.Caret].Replace("\uFEFF", "").Replace("\u200B", "").Replace("\uFFFC", "");
+        // A letra que você acabou de digitar pode ou não já estar no texto
+        int i = before.Length;
+        while (i > 0 && char.IsLetter(before[i - 1])) i--;
+        var start = SentenceStart.At(before, i);
+        return start == StartKind.Unknown ? StartKind.Line : start; // nada antes: é o começo do texto
+    }
+
+    private void Capitalize(WorkItem.Capitalize item)
+    {
+        if (Native.GetForegroundWindow() != _window || _buffer.PlanCapital(item.Position) is not { } edit) return;
+        if (!_hook.TryType(edit, _sequence))
+        {
+            _queue.Add(item);
+            return;
+        }
+        _buffer.CommitCapital(item.Position);
+        _capitalized = item.Position;
     }
 
     /// <summary>Quem digita rápido já está na palavra seguinte quando a sugestão fica pronta.</summary>
@@ -143,7 +205,8 @@ internal sealed class Corrector(Settings settings, SpellEngine engine, PersonalD
         if (_reader.Read(_window) is not { } at || WordExtractor.At(at.Text, at.Caret) is not { } word) return;
 
         var previous = WordExtractor.Previous(at.Text, (int)word.Position, PortugueseContext.Words);
-        if (engine.FindMistake(word.Text, previous, MaxSuggestions) is { } mistake && _queue.Count == 0)
+        bool startsSentence = SentenceStart.At(at.Text, (int)word.Position) != StartKind.None;
+        if (engine.FindMistake(word.Text, previous, MaxSuggestions, startsSentence) is { } mistake && _queue.Count == 0)
             Show(word, mistake.Suggestions, touched: true);
     }
 

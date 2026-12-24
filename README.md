@@ -35,6 +35,7 @@ Esses atalhos só são capturados enquanto a sugestão está na tela.
 ## A janela
 
 - **Geral:** ligar e desligar, só sugerir ou corrigir sozinho, espaço automático, idiomas, abrir com o Windows.
+- **Maiúsculas:** automáticas depois de ponto, em linhas novas e em nomes próprios.
 - **Meu dicionário:** suas palavras.
 - **O que ele aprendeu:** as correções que você escolheu e as que recusou.
 - **Apps ignorados:** onde ele não lê nada.
@@ -98,6 +99,8 @@ e é coberto pelos testes. O resto fica em `Corretor.App`.
 - Reencostar em uma palavra depende de o app informar o texto em volta do cursor.
 - Palavra fechada com Enter ou Tab não abre a janela: o texto já foi enviado ou o campo mudou.
 - Em apps que não informam onde está o cursor, a janela abre perto do campo ou no canto do app.
+- Nomes que também são palavras comuns (Rosa, Natal) não ganham maiúscula sozinhos. Dos compostos, ele conhece
+  uma lista (São Paulo, Porto Alegre...), em `SpellEngine`.
 - Não vê o que é digitado em janelas abertas como administrador.
 - Campos de senha são ignorados quando o app informa ao Windows que o campo é de senha.
   Se algum app seu não informar, adicione-o em Apps ignorados.
@@ -113,6 +116,6 @@ e é coberto pelos testes. O resto fica em `Corretor.App`.
 - `frequencia_*.txt`: adaptado do projeto FrequencyWords, de Hermit Dave (dados OpenSubtitles 2018),
   CC BY-SA 4.0. Filtrado pelos dicionários com `ferramentas/GerarFrequencia`.
 - `concordancia.txt`: gerado a partir do MorphoBr (Alencar, Rademaker e Cuconato), Apache 2.0.
-- `pares_pt.txt`: contagens extraídas dos corpora Universal Dependencies Bosque, GSD e PetroGold
+- `pares_pt.txt` e `nomes.txt`: extraídos dos corpora Universal Dependencies Bosque, GSD e PetroGold
   (CC BY-SA 4.0) e Porttinari (CC BY 4.0). Distribuído sob CC BY-SA 4.0.
-  Os dois são gerados por `ferramentas/gerar_contexto.py`.
+  Os três são gerados por `ferramentas/gerar_contexto.py`.

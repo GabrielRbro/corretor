@@ -37,6 +37,55 @@ public sealed class TypingBuffer
         _text.Clear();
     }
 
+    /// <summary>Se a palavra que contém a última letra digitada começa uma frase ou uma linha.</summary>
+    public StartKind StartOfCurrent => SentenceStart.At(_text.ToString(), WordStart);
+
+    public StartKind StartOf(TypedWord word) => IndexOf(word) is >= 0 and var i ? SentenceStart.At(_text.ToString(), i) : StartKind.None;
+
+    /// <summary>Posição da palavra que está sendo digitada.</summary>
+    public long CurrentPosition => _dropped + WordStart;
+
+    /// <summary>Quantas letras ela já tem.</summary>
+    public int CurrentLength => _text.Length - WordStart;
+
+    private int WordStart
+    {
+        get
+        {
+            int i = _text.Length;
+            while (i > 0 && char.IsLetter(_text[i - 1])) i--;
+            return i;
+        }
+    }
+
+    /// <summary>O que digitar para a letra nesta posição virar maiúscula, mesmo que você já esteja mais adiante.</summary>
+    /// <returns>Null se ela não está mais lá ou já é maiúscula.</returns>
+    public Edit? PlanCapital(long position)
+    {
+        long i = position - _dropped;
+        if (i < 0 || i >= _text.Length || !char.IsLower(_text[(int)i])) return null;
+        string before = _text.ToString((int)i, _text.Length - (int)i);
+        return Difference(before, char.ToUpper(before[0]) + before[1..]);
+    }
+
+    public void CommitCapital(long position)
+    {
+        int i = (int)(position - _dropped);
+        _text[i] = char.ToUpper(_text[i]);
+    }
+
+    /// <summary>
+    /// Se o que foi digitado termina a palavra com esta expressão ("são paulo"), devolve o trecho todo.
+    /// </summary>
+    public TypedWord? Phrase(TypedWord word, string phrase)
+    {
+        int index = IndexOf(word) - (phrase.Length - word.Text.Length);
+        if (IndexOf(word) < 0 || index < 0 || index > 0 && char.IsLetterOrDigit(_text[index - 1])) return null;
+        string there = _text.ToString(index, phrase.Length);
+        // Sem olhar acentos: quem digita rápido chega em "paulo" antes de "sao" ser corrigido
+        return EditCost.RemoveAccents(there).Equals(EditCost.RemoveAccents(phrase), StringComparison.OrdinalIgnoreCase) ? new TypedWord(there, true, _dropped + index) : null;
+    }
+
     /// <summary>As palavras antes desta, da mais próxima para a mais distante.</summary>
     public IReadOnlyList<string> Before(TypedWord word, int max) =>
         IndexOf(word) is >= 0 and var index ? WordExtractor.Previous(_text.ToString(), index, max) : [];
@@ -97,6 +146,8 @@ public sealed class TypingBuffer
 
     private string After(TypedWord word, int index, string replacement, bool keepSpace)
     {
+        // "voce" -> "você", mas no texto já é "Voce": a maiúscula fica
+        if (char.IsUpper(_text[index]) && char.IsLower(word.Text[0])) replacement = char.ToUpper(replacement[0]) + replacement[1..];
         int end = index + word.Text.Length;
         string after = replacement + _text.ToString(end, _text.Length - end);
         return keepSpace ? after : after.TrimEnd();
@@ -122,7 +173,8 @@ public sealed class TypingBuffer
         long index = word.Position - _dropped;
         if (index < 0 || index + word.Text.Length > _text.Length) return -1;
         string there = WordExtractor.Normalize(_text.ToString((int)index, word.Text.Length));
-        if (there != word.Text) return -1;
+        // A maiúscula automática pode ter entrado depois que a palavra foi lida
+        if (!there.Equals(word.Text, StringComparison.OrdinalIgnoreCase)) return -1;
 
         // "casa" que virou "casaco" não é mais a mesma palavra
         int end = (int)index + word.Text.Length;
@@ -149,7 +201,7 @@ public sealed class TypingBuffer
                 var words = CloseChunk();
                 // Campo ou linha nova. O separador fica para sabermos que a próxima palavra começa do zero.
                 Reset();
-                _text.Append('\n');
+                _text.Append(key.Kind == KeyKind.Enter ? '\n' : '\t');
                 return words;
             }
 

@@ -1,0 +1,168 @@
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+using System.Text;
+
+// Abre o Corretor publicado, digita em uma caixa de texto como uma pessoa faria e confere o que ficou.
+//   dotnet run --project tests/Corretor.Windows -- publicado/Corretor.exe
+// Substitui as configurações do Corretor deste usuário: feito para o GitHub Actions, não para o seu PC.
+internal static class Program
+{
+    private static readonly string Data = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Corretor");
+    private static Form _form = null!;
+    private static TextBox _box = null!;
+    private static string _exe = "";
+    private static int _failures;
+
+    [STAThread]
+    private static int Main(string[] args)
+    {
+        Console.OutputEncoding = Encoding.UTF8;
+        _exe = Path.GetFullPath(args[0]);
+        _box = new TextBox { Multiline = true, Dock = DockStyle.Fill, Font = new Font("Segoe UI", 12), AcceptsTab = true };
+        _form = new Form { Text = "Teste", ClientSize = new Size(900, 400), TopMost = true };
+        _form.Controls.Add(_box);
+        _form.Shown += (_, _) => new Thread(() =>
+        {
+            try { Run(); }
+            catch (Exception e) { Console.WriteLine(e); _failures++; }
+            _form.BeginInvoke(_form.Close);
+        }) { IsBackground = true }.Start();
+        Application.Run(_form);
+        Console.WriteLine(_failures == 0 ? "Tudo certo no Windows." : $"{_failures} falharam.");
+        return _failures == 0 ? 0 : 1;
+    }
+
+    private static void Run()
+    {
+        const string typed = "eu falei com o gabriel no canada. voce viu? a casa do joao fica em sao paulo. ok, nao sei ";
+        const string expected = "Eu falei com o Gabriel no Canadá. Você viu? A casa do João fica em São Paulo. Ok, não sei ";
+
+        using (Start(autoCorrect: true, capitals: true))
+        {
+            foreach (int delay in new[] { 120, 70, 40, 25 })
+                Check($"automático, {delay} ms por tecla", expected, () => Type(typed, delay));
+            Check("linhas novas", "Oi\r\nTudo bem\r\n- Comprar pão ", () => Type("oi\ntudo bem\n- comprar pao ", 60));
+            Check("apagar mantém minúscula", "oi", () => { Type("o", 60); Thread.Sleep(400); Press(Keys.Back); Type("oi", 60); });
+            Check("desfazer", "A voce ", () => { Type("a voce ", 60); Thread.Sleep(600); Press(Keys.Back); });
+        }
+
+        using (Start(autoCorrect: false, capitals: false))
+        {
+            Check("só sugere", "eu voce falei ", () => Type("eu voce falei ", 60));
+            Check("Tab aceita, com espaço automático", "eu você falei", () => { Type("eu voce ", 60); Thread.Sleep(900); Press(Keys.Tab); Thread.Sleep(300); Type("falei", 60); });
+            Check("vírgula sem espaço", "eu você, sim", () => { Type("eu voce ", 60); Thread.Sleep(900); Press(Keys.Tab); Thread.Sleep(300); Type(", sim", 60); });
+            Check("voltar com as setas", "eu quando vou", () =>
+            {
+                Type("eu qundpo vou", 60);
+                for (int i = 0; i < 6; i++) Press(Keys.Left);
+                Thread.Sleep(1200);
+                Press(Keys.D1, Keys.ControlKey);
+            });
+
+            // ABNT2, com teclas de acento de verdade
+            SetLayout("00010416");
+            Check("acentos no ABNT2", "tá não até você à vovô ", () => Type("t´a n~ao at´e voc^e `a vov^o ", 80));
+            Check("nenhuma sugestão em palavra certa", "tá\tnão\t", () => { Type("t´a ", 80); Thread.Sleep(900); Press(Keys.Back); Press(Keys.Tab); Type("n~ao ", 80); Thread.Sleep(900); Press(Keys.Back); Press(Keys.Tab); });
+            Check("nãoi vira não", "não", () => { Type("n~aoi ", 80); Thread.Sleep(900); Press(Keys.Tab); });
+            Check("espaço automático antes de acento", "não é", () => { Type("n~aoi ", 80); Thread.Sleep(900); Press(Keys.Tab); Thread.Sleep(300); Type("´e", 80); });
+            SetLayout("00000409");
+        }
+    }
+
+    // ---------------------------------------------------------------- Corretor
+
+    private sealed class Running(Process process) : IDisposable
+    {
+        public void Dispose() { process.Kill(); process.WaitForExit(); process.Dispose(); Thread.Sleep(500); }
+    }
+
+    private static Running Start(bool autoCorrect, bool capitals)
+    {
+        Directory.CreateDirectory(Data);
+        foreach (string file in Directory.GetFiles(Data)) File.Delete(file);
+        string caps = capitals ? "true" : "false";
+        File.WriteAllText(Path.Combine(Data, "config.json"),
+            $$"""{ "AutoCorrect": {{(autoCorrect ? "true" : "false")}}, "AutoUpdate": false, "CapitalizeSentences": {{caps}}, "CapitalizeLines": {{caps}}, "CapitalizeNames": {{caps}} }""");
+        var process = Process.Start(_exe, "--minimizado");
+        Thread.Sleep(10_000);
+        if (process.HasExited) throw new Exception($"O Corretor fechou sozinho ({process.ExitCode})");
+        return new Running(process);
+    }
+
+    private static void Check(string name, string expected, Action type)
+    {
+        // Um clique, como quem começa a escrever ali
+        _form.Invoke(() =>
+        {
+            _box.Clear();
+            _form.Activate();
+            SetForegroundWindow(_form.Handle);
+            _box.Focus();
+            var p = _box.PointToScreen(new Point(200, 200));
+            SetCursorPos(p.X, p.Y);
+        });
+        mouse_event(2, 0, 0, 0, 0);
+        mouse_event(4, 0, 0, 0, 0);
+        Thread.Sleep(500);
+        type();
+        Thread.Sleep(1500);
+        string actual = _form.Invoke(() => _box.Text);
+        bool ok = actual == expected;
+        if (!ok) _failures++;
+        Console.WriteLine(ok ? $"ok      {name}" : $"FALHOU  {name}\n   esperado: {Show(expected)}\n   obtido:   {Show(actual)}");
+        Press(Keys.Escape);
+    }
+
+    private static string Show(string s) => $"[{s.Replace("\r\n", "⏎").Replace("\t", "⇥")}]";
+
+    // ---------------------------------------------------------------- teclado
+
+    private static void SetLayout(string id) => _form.Invoke(() =>
+    {
+        nint layout = LoadKeyboardLayoutW(id, 1);
+        ActivateKeyboardLayout(layout, 0);
+        Thread.Sleep(200);
+    });
+
+    private static void Type(string text, int delay)
+    {
+        nint layout = GetKeyboardLayout(GetWindowThreadProcessId(_form.Invoke(() => _form.Handle), 0));
+        foreach (char c in text)
+        {
+            if (c == '\n') { Press(Keys.Enter); Thread.Sleep(delay); continue; }
+            short key = VkKeyScanExW(c, layout);
+            if (key == -1) throw new Exception($"O layout {layout:X} não tem a tecla {c}");
+            Keys[] modifiers = (key & 0x100) != 0 ? [Keys.ShiftKey] : [];
+            Press((Keys)(key & 0xFF), modifiers);
+            Thread.Sleep(delay);
+        }
+    }
+
+    private static void Press(Keys key, params Keys[] modifiers)
+    {
+        foreach (var m in modifiers) Send(m, up: false);
+        Send(key, up: false);
+        Thread.Sleep(8);
+        Send(key, up: true);
+        foreach (var m in modifiers) Send(m, up: true);
+        Thread.Sleep(5);
+    }
+
+    private static void Send(Keys key, bool up)
+    {
+        uint flags = up ? 2u : 0;
+        if (key is Keys.Left or Keys.Right) flags |= 1;
+        keybd_event((byte)key, (byte)MapVirtualKeyW((uint)key, 0), flags, 0);
+    }
+
+    [DllImport("user32")] private static extern void keybd_event(byte vk, byte scan, uint flags, nuint extra);
+    [DllImport("user32")] private static extern void mouse_event(uint flags, int x, int y, uint data, nuint extra);
+    [DllImport("user32")] private static extern bool SetCursorPos(int x, int y);
+    [DllImport("user32")] private static extern uint MapVirtualKeyW(uint code, uint type);
+    [DllImport("user32", CharSet = CharSet.Unicode)] private static extern short VkKeyScanExW(char c, nint layout);
+    [DllImport("user32", CharSet = CharSet.Unicode)] private static extern nint LoadKeyboardLayoutW(string id, uint flags);
+    [DllImport("user32")] private static extern nint ActivateKeyboardLayout(nint layout, uint flags);
+    [DllImport("user32")] private static extern nint GetKeyboardLayout(uint thread);
+    [DllImport("user32")] private static extern uint GetWindowThreadProcessId(nint hwnd, nint pid);
+    [DllImport("user32")] private static extern bool SetForegroundWindow(nint hwnd);
+}

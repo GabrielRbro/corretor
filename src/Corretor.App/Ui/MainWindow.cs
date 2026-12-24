@@ -34,6 +34,7 @@ internal sealed class MainWindow : Form
         (string Name, Action Show)[] pages =
         [
             ("Geral", ShowGeneral),
+            ("Maiúsculas", ShowCapitals),
             ("Meu dicionário", ShowDictionary),
             ("O que ele aprendeu", ShowLearned),
             ("Apps ignorados", ShowApps),
@@ -149,6 +150,28 @@ internal sealed class MainWindow : Form
         for (int i = 0; i < all.Length; i++) all[i].TabIndex = i;
         foreach (var row in all.Reverse()) rows.Controls.Add(row);
         Stack("Geral", rows);
+    }
+
+    // ---------------------------------------------------------------- Maiúsculas
+
+    private void ShowCapitals()
+    {
+        var s = _app.Settings;
+        Toggle Switch(bool value, Action<bool> set) => new(_theme, value, v => { set(v); s.Save(); });
+
+        var rows = new Panel { Dock = DockStyle.Fill, AutoScroll = true, BackColor = _theme.Back };
+        SettingRow[] all =
+        [
+            new(_theme, "Depois de ponto", "Também depois de ? e !. Reticências e abreviações como “Sr.” e “ex.” não contam.",
+                Switch(s.CapitalizeSentences, v => s.CapitalizeSentences = v)),
+            new(_theme, "Em linhas novas", "Depois de Enter e no começo de um texto vazio. Para manter minúscula, apague a letra e digite de novo.",
+                Switch(s.CapitalizeLines, v => s.CapitalizeLines = v)),
+            new(_theme, "Em nomes próprios", "Pessoas, lugares e marcas, como Gabriel, Canadá e WhatsApp, e as palavras do seu dicionário como você as cadastrou. Backspace logo em seguida desfaz.",
+                Switch(s.CapitalizeNames, v => s.CapitalizeNames = v)),
+        ];
+        for (int i = 0; i < all.Length; i++) all[i].TabIndex = i;
+        foreach (var row in all.Reverse()) rows.Controls.Add(row);
+        Stack("Maiúsculas", Note("O corretor põe a maiúscula enquanto você digita, tanto no modo que só sugere quanto no que corrige sozinho."), rows);
     }
 
     // ---------------------------------------------------------------- Meu dicionário

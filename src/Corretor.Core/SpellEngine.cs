@@ -27,14 +27,16 @@ public sealed class SpellEngine
     private readonly PersonalDictionary _personal;
     private readonly LearnedCorrections _learned;
     private readonly PortugueseContext _context;
+    private readonly Dictionary<string, string> _knownNames; // valem mesmo que o dicionário aceite em minúsculas
 
     // Negativo = você está escrevendo em inglês; positivo = português.
     // As palavras antigas vão perdendo peso, então ele acompanha quando você troca.
     private double _languageScore = 1;
 
     private SpellEngine(WordList pt, WordList en, FrequencyList ptWords, FrequencyList enWords,
-        PersonalDictionary personal, LearnedCorrections learned, PortugueseContext context) =>
-        (_pt, _en, _ptWords, _enWords, _personal, _learned, _context) = (pt, en, ptWords, enWords, personal, learned, context);
+        PersonalDictionary personal, LearnedCorrections learned, PortugueseContext context, Dictionary<string, string> knownNames) =>
+        (_pt, _en, _ptWords, _enWords, _personal, _learned, _context, _knownNames) =
+        (pt, en, ptWords, enWords, personal, learned, context, knownNames);
 
     public static SpellEngine Load(string folder, PersonalDictionary personal, LearnedCorrections learned)
     {
@@ -44,7 +46,8 @@ public sealed class SpellEngine
         var enWords = Task.Run(() => new FrequencyList(Path.Combine(folder, "frequencia_en.txt")));
         var context = Task.Run(() => new PortugueseContext(folder));
         Task.WaitAll(pt, en, ptWords, enWords, context);
-        return new SpellEngine(pt.Result, en.Result, ptWords.Result, enWords.Result, personal, learned, context.Result);
+        return new SpellEngine(pt.Result, en.Result, ptWords.Result, enWords.Result, personal, learned, context.Result,
+            File.ReadLines(Path.Combine(folder, "nomes.txt")).ToDictionary(n => n, StringComparer.OrdinalIgnoreCase));
     }
 
     /// <summary>Idiomas ligados. Pelo menos um precisa estar.</summary>
@@ -59,10 +62,15 @@ public sealed class SpellEngine
         : _languageScore >= 0 ? Language.Portuguese : Language.English;
 
     /// <param name="previous">Até 3 palavras anteriores, da mais próxima para a mais distante.</param>
+    /// <param name="startsSentence">
+    /// Em começo de frase a maiúscula não diz nada; no meio, sugere que a palavra é um nome.
+    /// </param>
     /// <returns>Null se está tudo certo.</returns>
-    public Mistake? FindMistake(string word, IReadOnlyList<string>? previous = null, int max = 3)
+    public Mistake? FindMistake(string word, IReadOnlyList<string>? previous = null, int max = 3, bool startsSentence = false)
     {
         previous ??= [];
+        if (startsSentence && char.IsUpper(word[0]) && word.Skip(1).All(c => !char.IsUpper(c)))
+            return FindAtStart(word, previous, max);
         if (_personal.Contains(word)) return null;
 
         // Quantas vezes você desfez a correção automática desta palavra
@@ -82,7 +90,7 @@ public sealed class SpellEngine
         if (Pt(word) || En(word))
         {
             var accented = Suggest(word);
-            return new(accented, refused == 0 && char.IsLower(word[0]) && IsCommon(accented[0]));
+            return new(accented, refused == 0 && char.IsLower(word[0]) && (IsCommon(accented[0]) || NameCase(accented[0]) is not null));
         }
 
         var ranked = Rank(word, previous);
@@ -99,13 +107,62 @@ public sealed class SpellEngine
         {
             if (best is null) return false;
             if (_learned.Count(word, best) >= 2 || Classics.ContainsKey(word)) return true;
-            bool alone = ranked.Count == 1 || ranked[1].Score - ranked[0].Score >= SureGap;
+            // Só faltou acento, e a segunda opção exige trocar letras: "joao" é "joão", por mais comum que "jogo" seja
+            bool alone = ranked.Count == 1 || ranked[1].Score - ranked[0].Score >= SureGap
+                || cost <= 0.3 && EditCost.Between(word, ranked[1].Word) >= 0.5;
             // "Peña" e "Jose" podem ser nomes: com maiúscula, só quando falta acento em palavra bem comum
             if (capitalized && (cost > 0.3 || !word.All(char.IsAscii))) return false;
             return alone && (word.Length >= 3 || cost <= 0.15) && cost <= SureCost && !best.Contains(' ') && !best.Contains('-')
                 && (IsCommon(best) || cost <= 0.3 && (_ptWords.Contains(best) || _enWords.Contains(best)));
         }
     }
+
+    private Mistake? FindAtStart(string word, IReadOnlyList<string> previous, int max)
+    {
+        // "Qaundo você": vale como "qaundo", e a maiúscula volta no fim
+        if (FindMistake(char.ToLowerInvariant(word[0]) + word[1..], previous, max) is not { } mistake) return null;
+        // Mas "Kowalczyk ligou" ainda é um nome
+        if (mistake.Suggestions.Count == 0 || EditCost.Between(word, mistake.Suggestions[0]) > 0.9) return null;
+        // Quem já pôs acento sabe o que escreveu: "Thaís" e "Corrêa" são nomes
+        return new(mistake.Suggestions.Select(s => MatchCase(s, word)).ToList(), mistake.IsSure && word.All(char.IsAscii));
+    }
+
+    // Marcas com maiúscula no meio
+    private static readonly Dictionary<string, string> Brands =
+        new[] { "WhatsApp", "YouTube", "GitHub", "iPhone", "iPad", "JavaScript", "TypeScript", "LinkedIn", "PowerPoint", "PlayStation", "OpenAI", "ChatGPT", "TikTok", "PayPal" }
+            .ToDictionary(b => b, b => b, StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Para palavras em minúsculas que são nome próprio: "gabriel" vira "Gabriel". Só nomes que não são
+    /// também palavras comuns ("rosa", "vitória" e "ali" ficam como estão).
+    /// </summary>
+    /// <returns>Null se não é nome, já tem maiúscula ou você desfez essa correção antes.</returns>
+    public string? NameCase(string word)
+    {
+        if (word.Any(char.IsUpper) || _learned.Count(word, word) > 0) return null;
+
+        // Suas palavras valem como você escreveu: "MDA", "Supabase"
+        if (_personal.Find(word) is { } own) return own.Any(char.IsUpper) ? own : null;
+        if (Brands.TryGetValue(word, out string? brand)) return brand;
+        if (_knownNames.TryGetValue(word, out string? name)) return name;
+        // Os dois dicionários, mesmo com um idioma desligado: aqui a dúvida pesa contra mexer
+        if (word.Length < 3 || word is "los" or "herr" || _pt.Check(word) || _en.Check(word)) return null;
+        return _ptWords.NameOf(word) ?? _enWords.NameOf(word);
+    }
+
+    /// <summary>
+    /// Nomes de mais de uma palavra, que separadas não seriam reconhecidas. "são gabriel" fica de fora
+    /// porque "os culpados são gabriel e pedro" também existe.
+    /// </summary>
+    public static readonly string[] Compounds =
+    [
+        "São Paulo", "São Francisco", "São Francisco de Paula", "São Chico", "São Luís", "São Leopoldo", "São José dos Campos",
+        "Rio de Janeiro", "Rio Grande do Sul", "Rio Grande do Norte", "Porto Alegre", "Porto Velho", "Belo Horizonte", "Caxias do Sul",
+        "Novo Hamburgo", "Santa Catarina", "Santa Maria", "Minas Gerais", "Mato Grosso", "Mato Grosso do Sul", "Espírito Santo",
+        "Distrito Federal", "Campo Grande", "Foz do Iguaçu", "Nova York", "Nova Iorque", "Nova Zelândia", "Estados Unidos",
+        "Reino Unido", "Coreia do Sul", "Coreia do Norte", "África do Sul", "Costa Rica", "Los Angeles", "Buenos Aires",
+        "Mercado Livre", "Google Chrome", "Visual Studio",
+    ];
 
     private bool IsCommon(string word) =>
         _ptWords.Rarity(word) < MaxSureRarity && !_ptWords.IsName(word) || _enWords.Rarity(word) < MaxSureRarity && !_enWords.IsName(word);
@@ -172,6 +229,7 @@ public sealed class SpellEngine
         if (pt || en) return true;
 
         // Nomes conhecidos em minúsculas (gabriel, whatsapp...) e inglês britânico (colour)
+        if (_knownNames.ContainsKey(word)) return true;
         if (word.Length > 2 && (_ptWords.IsName(word) || _enWords.IsName(word) || (UseEnglish && _enWords.Contains(word)))) return true;
 
         // Compostos fora do dicionário, mas com todas as partes certas
@@ -249,6 +307,7 @@ public sealed class SpellEngine
 
         void Offer(string s, double score)
         {
+            if (s.Equals(typed, StringComparison.OrdinalIgnoreCase)) return;
             if (!scores.TryGetValue(s, out double old) || score < old) scores[s] = score;
         }
     }
@@ -259,6 +318,8 @@ public sealed class SpellEngine
         // Correções de contexto ("ta" por "tá") não: elas já são a única sugestão
         if (!Pt(wrong) && !En(wrong)) _learned.Add(wrong, right);
     }
+
+    public bool WasRefused(string word) => _learned.Count(word, word) > 0;
 
     /// <summary>Você desfez uma correção automática. Na segunda vez, a palavra deixa de ser apontada.</summary>
     public void Refuse(string word) => _learned.Add(word, word);
