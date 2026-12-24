@@ -12,7 +12,7 @@ internal static class TextInjector
     /// <summary>Marca as teclas suas que seguramos e devolvemos: estas o hook trata como suas.</summary>
     public const nuint ReplaySignature = Signature + 1;
 
-    private const ushort VK_BACK = 0x08, VK_RIGHT = 0x27, VK_PACKET = 0xE7;
+    private const ushort VK_BACK = 0x08, VK_RIGHT = 0x27, VK_PACKET = 0xE7, VK_LSHIFT = 0xA0, VK_RSHIFT = 0xA1;
     // Ctrl, Shift e Alt, esquerdos e direitos
     private static readonly ushort[] Modifiers = [0xA2, 0xA3, 0xA0, 0xA1, 0xA4, 0xA5];
 
@@ -24,9 +24,8 @@ internal static class TextInjector
         var inputs = new List<Native.INPUT>();
 
         // Quem escolheu com Ctrl+2 ainda está com o Ctrl apertado, e Ctrl+Backspace apagaria a palavra toda
-        foreach (ushort vk in Modifiers)
-            if ((Native.GetAsyncKeyState(vk) & 0x8000) != 0)
-                inputs.Add(Key(vk, 0, Native.KEYEVENTF_KEYUP));
+        var held = Modifiers.Where(vk => (Native.GetAsyncKeyState(vk) & 0x8000) != 0).ToList();
+        foreach (ushort vk in held) inputs.Add(Key(vk, 0, Native.KEYEVENTF_KEYUP));
 
         for (int i = 0; i < moveRight; i++)
         {
@@ -44,6 +43,9 @@ internal static class TextInjector
             inputs.Add(Key(0, c, Native.KEYEVENTF_UNICODE | Native.KEYEVENTF_KEYUP));
         }
 
+        // No Shift+Enter, o Shift ainda precisa valer para o Enter que vem depois
+        foreach (ushort vk in held)
+            if (vk is VK_LSHIFT or VK_RSHIFT) inputs.Add(Key(vk, 0, 0));
         Send(inputs);
     }
 

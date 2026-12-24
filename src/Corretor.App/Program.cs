@@ -45,7 +45,7 @@ internal static class Program
         using var popup = new SuggestionPopup(state, corrector.Post);
         using var tray = new TrayIcon(new(settings, engine, personal, learned, corrector, new Updater()));
 
-        var hook = new InputHook(state, corrector.Post);
+        var hook = new InputHook(state, corrector.Post, () => !corrector.Paused && (settings.AutoCorrect || settings.CapitalizeNames));
         var hookThread = new Thread(hook.Run) { IsBackground = true, Name = "Hook", Priority = ThreadPriority.Highest };
         hookThread.Start();
         corrector.Start(popup, hook);

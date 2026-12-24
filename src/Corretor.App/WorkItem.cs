@@ -6,6 +6,8 @@ namespace Corretor.App;
 internal abstract record WorkItem
 {
     public sealed record Key(KeyInput Input, nint Window, long Sequence) : WorkItem;
+    /// <summary>Shift+Enter: o hook segurou a tecla para a última palavra ser corrigida antes da quebra de linha.</summary>
+    public sealed record BeforeNewLine(nint Window) : WorkItem;
     /// <param name="PopupId">De qual janela veio a escolha, para não aplicar em outra palavra.</param>
     public sealed record Accept(int PopupId, int Index) : WorkItem;
     /// <param name="Automatic">Correção sem perguntar: mantém o espaço e pode ser desfeita com Backspace.</param>

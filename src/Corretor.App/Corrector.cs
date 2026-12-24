@@ -77,6 +77,11 @@ internal sealed class Corrector(Settings settings, SpellEngine engine, PersonalD
                 case WorkItem.Apply apply: Apply(apply); break;
                 case WorkItem.Capitalize capitalize: Capitalize(capitalize); break;
                 case WorkItem.Undo: Undo(); break;
+                case WorkItem.BeforeNewLine line:
+                    // Uma palavra ainda sem correção certa fica como está: a sugestão não teria onde aparecer
+                    if (line.Window == _window && !_skipping && !Paused) Evaluate(_buffer.Flush(), returning: false, canSuggest: false);
+                    _hook.Release();
+                    break;
                 case WorkItem.AddWord add when _current?.Id == add.PopupId:
                     personal.Add(_current!.Word.Text);
                     engine.ForgetRefusals(_current.Word.Text);
@@ -132,6 +137,12 @@ internal sealed class Corrector(Settings settings, SpellEngine engine, PersonalD
         // Apagou o espaço e voltou a encostar na palavra: olha para ela de novo
         if (returning && _current is null && _buffer.AtCaret is { } again) words = [again];
 
+        Evaluate(words, returning, canSuggest: true);
+    }
+
+    /// <param name="returning">Você voltou à palavra apagando, em vez de terminá-la agora.</param>
+    private void Evaluate(IReadOnlyList<TypedWord> words, bool returning, bool canSuggest)
+    {
         foreach (var word in words)
             // Depois de Enter ou Tab a palavra já ficou para trás, em outra linha ou campo
             if (!_buffer.IsLast(word) || word == _justCorrected) continue;
@@ -147,7 +158,7 @@ internal sealed class Corrector(Settings settings, SpellEngine engine, PersonalD
                 // Sozinho só em palavra recém-fechada e vista desde o começo; ao voltar em uma, é você quem manda
                 if (settings.AutoCorrect && mistake.IsSure && word.StartKnown && !returning)
                     Apply(new WorkItem.Apply(word, mistake.Suggestions[0], Automatic: true));
-                else if (!TypedMore())
+                else if (canSuggest && !TypedMore())
                     Show(word, mistake.Suggestions, touched: false);
             }
             else if (settings.CapitalizeNames && word.StartKnown && !returning && engine.NameCase(word.Text) is { } name)

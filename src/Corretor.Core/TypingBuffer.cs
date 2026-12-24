@@ -240,6 +240,9 @@ public sealed class TypingBuffer
         }
     }
 
+    /// <summary>Entrega a palavra em andamento como se ela tivesse terminado, sem digitar nada.</summary>
+    public IReadOnlyList<TypedWord> Flush() => EndsInLetter ? CloseChunk() : [];
+
     private void Append(char c)
     {
         _text.Append(c);

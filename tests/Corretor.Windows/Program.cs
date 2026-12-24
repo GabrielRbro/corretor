@@ -45,6 +45,14 @@ internal static class Program
             Check("apagar mantém minúscula", "oi", () => { Type("o", 60); Thread.Sleep(400); Press(Keys.Back); Type("oi", 60); });
             Check("corrige na pontuação", "Você, \"não\" (também)! São.", () => Type("voce, \"nao\" (tambem)! sao.", 60));
             Check("ponto no meio de um nome de arquivo", "A nao.txt ", () => Type("a nao.txt ", 60));
+            foreach (int delay in new[] { 90, 25 })
+                Check($"Shift+Enter corrige antes da quebra, {delay} ms", "Eu não\r\nVocê viu o Gabriel\r\nTá certo", () =>
+                {
+                    Type("eu nao", delay); Press(Keys.Enter, Keys.ShiftKey); Thread.Sleep(delay);
+                    Type("voce viu o gabriel", delay); Press(Keys.Enter, Keys.ShiftKey); Thread.Sleep(delay);
+                    Type("ta certo", delay);
+                });
+            Check("Shift+Enter seguidos", "Oi\r\n\r\nNão ", () => { Type("oi", 60); Press(Keys.Enter, Keys.ShiftKey); Press(Keys.Enter, Keys.ShiftKey); Type("nao ", 60); });
             Check("desfazer uma vez não ensina", "A nao sei. Não, não ", () => { Type("a nao ", 60); Thread.Sleep(500); Press(Keys.Back); Type("sei. nao, nao ", 60); });
             Check("apagar não é recusar", "A não ", () =>
             {
@@ -68,6 +76,7 @@ internal static class Program
         using (Start(autoCorrect: false, capitals: false))
         {
             Check("só sugere", "eu voce falei ", () => Type("eu voce falei ", 60));
+            Check("Shift+Enter sem o modo automático", "eu nao\r\nsei", () => { Type("eu nao", 60); Press(Keys.Enter, Keys.ShiftKey); Type("sei", 60); });
             Check("Tab aceita, com espaço automático", "eu você falei", () => { Type("eu voce ", 60); Thread.Sleep(900); Press(Keys.Tab); Thread.Sleep(300); Type("falei", 60); });
             Check("vírgula sem espaço", "eu você, sim", () => { Type("eu voce ", 60); Thread.Sleep(900); Press(Keys.Tab); Thread.Sleep(300); Type(", sim", 60); });
             Check("voltar com as setas", "eu quando vou", () =>

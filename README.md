@@ -99,7 +99,8 @@ e é coberto pelos testes. O resto fica em `Corretor.App`.
 - O contexto só olha para trás e só funciona em português. "ele esta" é apontado; "esta" no começo
   da frase, não. Concordância é apontada em casos claros ("os menino"); nos outros, só ordena as sugestões.
 - Reencostar em uma palavra depende de o app informar o texto em volta do cursor.
-- Palavra fechada com Enter ou Tab não abre a janela: o texto já foi enviado ou o campo mudou.
+- Palavra fechada com Enter ou Tab não é corrigida: o texto já foi enviado ou o campo mudou. Com Shift+Enter é,
+  no modo automático.
 - Em apps que não informam onde está o cursor, a janela abre perto do campo ou no canto do app.
 - Nomes que também são palavras comuns (Rosa, Natal) não ganham maiúscula sozinhos. Dos compostos, ele conhece
   uma lista (São Paulo, Porto Alegre...), em `SpellEngine`.

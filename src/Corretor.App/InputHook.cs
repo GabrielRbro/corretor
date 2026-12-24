@@ -10,7 +10,7 @@ namespace Corretor.App;
 /// sistema inteiro, e remove em silêncio um hook que demora. Por isso aqui só traduzimos
 /// a tecla e entregamos adiante: a ortografia roda em outra thread.
 /// </summary>
-internal sealed class InputHook(PopupState popup, Action<WorkItem> post)
+internal sealed class InputHook(PopupState popup, Action<WorkItem> post, Func<bool> correctsAlone)
 {
     private readonly KeyTranslator _translator = new();
     private readonly HashSet<uint> _swallowed = [];
@@ -18,6 +18,11 @@ internal sealed class InputHook(PopupState popup, Action<WorkItem> post)
     // Suas teclas que chegaram enquanto escrevíamos uma correção
     private readonly Queue<(Native.KBDLLHOOKSTRUCT Key, bool Up)> _held = new();
     private bool _writing;
+
+    // Se a ortografia não responder nesse tempo, o Shift+Enter segue sem correção
+    private const int MaxHold = 400; // ms
+    private const int WM_RELEASE = Native.WM_APP + 1;
+    private nuint _holdTimer;
 
     private sealed record Injection(Edit Edit, int MoveRight, long Sequence, bool SmartSpace, bool CanUndo)
     {
@@ -48,6 +53,7 @@ internal sealed class InputHook(PopupState popup, Action<WorkItem> post)
 
         while (Native.GetMessageW(out var message, 0, 0, 0) > 0)
             if (message.message == Native.WM_APP) RunInjection();
+            else if (message.message is WM_RELEASE or Native.WM_TIMER) ReleaseHeld();
 
         Native.UnhookWindowsHookEx(keyboardHook);
         Native.UnhookWindowsHookEx(mouseHook);
@@ -102,6 +108,8 @@ internal sealed class InputHook(PopupState popup, Action<WorkItem> post)
     /// </summary>
     private void Write(Action send)
     {
+        if (_holdTimer != 0) Native.KillTimer(0, _holdTimer);
+        _holdTimer = 0;
         _writing = true;
         try
         {
@@ -109,6 +117,23 @@ internal sealed class InputHook(PopupState popup, Action<WorkItem> post)
             while (_held.TryDequeue(out var held)) TextInjector.Replay(held.Key, held.Up);
         }
         finally { _writing = false; } // aconteça o que acontecer, o teclado não pode ficar preso
+    }
+
+    /// <summary>Segura esta tecla e as próximas até a ortografia terminar.</summary>
+    private void Hold(Native.KBDLLHOOKSTRUCT key)
+    {
+        _held.Enqueue((key, false));
+        _writing = true;
+        _holdTimer = Native.SetTimer(0, 0, MaxHold, 0);
+        post(new WorkItem.BeforeNewLine(Native.GetForegroundWindow()));
+    }
+
+    /// <summary>Terminou de olhar a última palavra: deixa a quebra de linha passar.</summary>
+    public void Release() => Native.PostThreadMessageW(_threadId, WM_RELEASE, 0, 0);
+
+    private void ReleaseHeld()
+    {
+        if (_holdTimer != 0) Write(() => { });
     }
 
     private void PostKey(KeyInput input, nint window) => post(new WorkItem.Key(input, window, ++_sequence));
@@ -132,6 +157,13 @@ internal sealed class InputHook(PopupState popup, Action<WorkItem> post)
         if (_writing && key.dwExtraInfo != TextInjector.ReplaySignature)
         {
             _held.Enqueue((key, wParam is Native.WM_KEYUP or Native.WM_SYSKEYUP));
+            return 1;
+        }
+
+        if (key.vkCode == Native.VK_RETURN && key.dwExtraInfo != TextInjector.ReplaySignature && wParam == Native.WM_KEYDOWN
+            && Down(Native.VK_SHIFT) && !Down(Native.VK_CONTROL) && !Down(Native.VK_MENU) && correctsAlone())
+        {
+            Hold(key);
             return 1;
         }
 
@@ -178,6 +210,8 @@ internal sealed class InputHook(PopupState popup, Action<WorkItem> post)
         else Write(() => TextInjector.SpaceThen(key));
         return 1;
     }
+
+    private static bool Down(int vk) => (Native.GetAsyncKeyState(vk) & 0x8000) != 0;
 
     private nint OnMouse(int code, nint wParam, nint lParam)
     {

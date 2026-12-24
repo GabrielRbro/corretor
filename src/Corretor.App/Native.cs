@@ -6,8 +6,8 @@ namespace Corretor.App;
 internal static class Native
 {
     public const int WH_KEYBOARD_LL = 13, WH_MOUSE_LL = 14;
-    public const int WM_QUIT = 0x12, WM_APP = 0x8000;
-    public const int VK_BACK = 0x08;
+    public const int WM_QUIT = 0x12, WM_APP = 0x8000, WM_TIMER = 0x113;
+    public const int VK_BACK = 0x08, VK_RETURN = 0x0D, VK_SHIFT = 0x10, VK_CONTROL = 0x11, VK_MENU = 0x12;
     public const int WM_KEYDOWN = 0x100, WM_KEYUP = 0x101, WM_SYSKEYDOWN = 0x104, WM_SYSKEYUP = 0x105;
     public const int WM_LBUTTONDOWN = 0x201, WM_LBUTTONUP = 0x202, WM_RBUTTONDOWN = 0x204, WM_MBUTTONDOWN = 0x207;
 
@@ -39,6 +39,8 @@ internal static class Native
     [DllImport("user32")] public static extern int GetMessageW(out MSG msg, nint hwnd, uint min, uint max);
     [DllImport("user32")] public static extern bool PostThreadMessageW(uint thread, uint msg, nint wParam, nint lParam);
     [DllImport("kernel32")] public static extern uint GetCurrentThreadId();
+    [DllImport("user32")] public static extern nuint SetTimer(nint hwnd, nuint id, uint ms, nint callback);
+    [DllImport("user32")] public static extern bool KillTimer(nint hwnd, nuint id);
 
     [DllImport("user32")] public static extern short GetAsyncKeyState(int vk);
     [DllImport("user32")] public static extern short GetKeyState(int vk);
