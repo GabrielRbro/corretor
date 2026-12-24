@@ -131,6 +131,7 @@ internal sealed class Corrector(Settings settings, SpellEngine engine, PersonalD
         var words = _buffer.Process(key);
 
         if (key.Kind == KeyKind.Char && char.IsLetter(key.Char)) CheckStart(newWord);
+        if (key.Kind == KeyKind.Backspace) ForgetErased();
         if (words.Count > 0) SettleUndo();
         else if (key.Kind == KeyKind.Char) RevertInsideAddress();
 
@@ -140,8 +141,6 @@ internal sealed class Corrector(Settings settings, SpellEngine engine, PersonalD
         // Apagou o espaço e voltou a encostar na palavra: olha para ela de novo
         if (returning && _current is null && _buffer.AtCaret is { } again) words = [again];
 
-        // Apagou a palavra: se digitar a mesma ali, é outra vez
-        if (_justCorrected is { } old && !_buffer.Contains(old)) _justCorrected = null;
         if (ExpandShortcut(trigger)) return;
         if (_buffer.CurrentTrigger is { } typing) OfferShortcuts(typing);
         else Evaluate(words, returning, canSuggest: true);
@@ -337,6 +336,14 @@ internal sealed class Corrector(Settings settings, SpellEngine engine, PersonalD
         _undone = original;
         // Se era isso mesmo que você queria escrever, é a hora de ensinar
         if (_buffer.IsLast(original)) Show(original, [item.Word.Text], touched: false);
+    }
+
+    /// <summary>Apagou a palavra: o que decidimos sobre ela não vale para a mesma palavra digitada ali de novo.</summary>
+    private void ForgetErased()
+    {
+        if (_justCorrected is { } last && !_buffer.Contains(last)) _justCorrected = null;
+        if (_undone is { } undone && !_buffer.Contains(undone)) _undone = null;
+        if (_undo is { } undo && !_buffer.Contains(undo.Word)) _undo = null;
     }
 
     /// <summary>
