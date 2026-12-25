@@ -125,7 +125,7 @@ public sealed class PortugueseContext
         // "nosso pais" é "nosso país"; "um porta voz" e "um quebra cabeça" são compostos sem o hífen
         if (noun == "pais" || d.Gender == 'm' && CompoundStarts.Contains(noun)) return null;
         // "mil e uma coisas"
-        if (word is "um" or "uma" && WordExtractor.Previous(text, from, 1) is ["e"]) return null;
+        if (word is "um" or "uma" && WordExtractor.Previous(text, from, 2) is ["e", var tens] && Tens.Contains(tens)) return null;
 
         string right = d.Forms[FormIndex(n.Gender, n.Number)];
         // "isso da medo" é "dá medo"; "que ele desse palpites" é do verbo dar
@@ -236,6 +236,7 @@ public sealed class PortugueseContext
         NounMarkers = Set("uma na da essa esta nossa minha sua boa"),
         // Também são pronomes, e aí o que vem depois é um verbo
         Pronouns = Set("o a os as nos"),
+        Tens = Set("mil cento vinte trinta quarenta cinquenta sessenta setenta oitenta noventa"),
         CompoundStarts = Set("porta quebra guarda conta"),
         TimeWords = Set("vez vezes dia dias noite noites hora horas ano anos semana semanas"), // "mais uma vez preocupado"
         Intensifiers = Set("muito bem mais tão meio super"),

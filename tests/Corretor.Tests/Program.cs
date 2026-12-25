@@ -354,6 +354,7 @@ foreach (string line in """
     o que:nada
     um dos:nada
     mil e uma coisas:nada
+    amigos e uma problema:um!
     nosso pais:nada
     um porta:nada
     à sábado:a ao?
