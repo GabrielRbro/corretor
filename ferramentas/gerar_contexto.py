@@ -2,7 +2,9 @@
 
   python gerar_contexto.py <pasta dicionarios> <clone do MorphoBr> <clones dos UD_Portuguese-*>...
 
-concordancia.txt: palavra, gênero (m, f ou -), número (s, p ou -), "v" se também pode ser verbo, plural
+concordancia.txt: palavra, gênero (m, f ou -), número (s, p ou -), marcas, plural. As marcas:
+  v = também pode ser verbo; a = quase nunca é substantivo; n = confirmada como substantivo nos textos; - = nenhuma
+adjetivos.txt: as quatro formas de cada adjetivo (novo nova novos novas); com "p" no fim se é particípio
 nomes.txt: nomes próprios que o dicionário também aceita em minúsculas ("maria", "brasil")
 pares_pt.txt: duas palavras seguidas e quantas vezes aparecem juntas (só pares vistos 3 vezes ou mais)
 """
@@ -49,15 +51,81 @@ for path in glob.glob(f"{morpho}/lexicon/verbs/*.tsv"):
             if lemma[:-2] + ending in known:
                 verbs.add(lemma[:-2] + ending)
 
+# Os textos anotados dizem como cada palavra é usada de verdade
+used, used_gender = collections.defaultdict(collections.Counter), collections.defaultdict(collections.Counter)
+for treebank in treebanks:
+    for path in glob.glob(f"{treebank}/*.conllu"):
+        if "-test" in path:
+            continue
+        for line in open(path, encoding="utf8"):
+            cols = line.split("\t")
+            if len(cols) < 6:
+                continue
+            if cols[3] != "PROPN":  # "Jogos Olímpicos" não diz nada sobre "jogos"
+                used[cols[1].lower()][cols[3]] += 1
+            gender = re.search(r"Gender=(Masc|Fem)(\||$)", cols[5])
+            if cols[3] in ("NOUN", "ADJ") and gender:
+                used_gender[cols[1].lower()][gender[1][0]] += 1
+
+# "o camisa 10", "o segurança", "a líder": servem para os dois gêneros
+both = set("""camisa colega fã líder segurança chanceler meia meias socialite chefe personagem champanhe guarda caixa capital cara
+polícia moral rádio cabeça grama nascente corneta vigia sentinela cura longa curta lanterna boca bem frente cobra fera modelo porte""".split())
+
+
+def usual_gender(form):
+    if form in both or form + "s" in both or form.rstrip("s") in both:
+        return "-"
+    counts, total = used_gender[form], sum(used_gender[form].values())
+    known_gender = next(iter(genders[form])) if len(genders[form]) == 1 else "-"
+    if total < 5:
+        return known_gender
+    top, n = counts.most_common(1)[0]
+    if known_gender == "-":
+        return top if n / total >= 0.97 and not form.endswith(("e", "es", "ista", "istas")) else "-"
+    return known_gender if top == known_gender else "-"
+
+
+def marks(form):
+    total, noun = sum(used[form].values()), used[form]["NOUN"]
+    result = "v" if form in verbs else ""
+    if total and noun < 0.8 * total:
+        result += "a"
+    elif total >= 3 and noun >= 0.9 * total:
+        result += "n"
+    return result or "-"
+
+
 with open(f"{folder}/concordancia.txt", "w", encoding="utf8", newline="\n") as out:
     for form in sorted(genders):
-        gender = next(iter(genders[form])).lower() if len(genders[form]) == 1 else "-"
+        gender = usual_gender(form).lower()
         number = {"SG": "s", "PL": "p"}.get(next(iter(numbers[form])), "-") if len(numbers[form]) == 1 else "-"
         plural = ""
         if number == "s":
             options = sorted({p for key in forms[form] for p in by_lemma[key] if p in known})
             plural = options[0] if len(options) == 1 else ""
-        out.write(f"{form} {gender} {number} {'v' if form in verbs else '-'} {plural}".rstrip() + "\n")
+        out.write(f"{form} {gender} {number} {marks(form)} {plural}".rstrip() + "\n")
+
+# --- adjetivos ---
+inflections = collections.defaultdict(dict)
+for form, a in entries("adjectives"):
+    if len(a) == 4 and a[2] in "MF" and a[3] in ("SG", "PL"):
+        inflections[a[0]].setdefault((a[2], a[3]), form)
+with open(f"{folder}/adjetivos.txt", "w", encoding="utf8", newline="\n") as out:
+    for lemma in sorted(inflections):
+        four = [inflections[lemma].get(k) for k in (("M", "SG"), ("F", "SG"), ("M", "PL"), ("F", "PL"))]
+        if None in four or not any(f in known for f in four):
+            continue
+        uses = sum((used[f] for f in four), collections.Counter())
+        total = sum(uses.values())
+        participle = lemma.endswith(("ado", "ido"))
+        if total >= 3:
+            adjective = uses["ADJ"] >= 0.7 * total
+            participle = not adjective and participle and uses["ADJ"] + uses["VERB"] >= 0.8 * total
+        else:
+            adjective = not any(f in genders and numbers[f] and any(k[1] == "N" for k in forms[f]) for f in four)
+            participle = False
+        if adjective or participle:
+            out.write(" ".join(four) + (" p" if participle else "") + "\n")
 
 # --- palavras vizinhas ---
 word = re.compile(r"[a-záàãâéêíóõôúüç][a-záàãâéêíóõôúüç'\-]*$")

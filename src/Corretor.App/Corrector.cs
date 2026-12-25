@@ -20,16 +20,16 @@ internal sealed class Corrector(Settings settings, SpellEngine engine, PersonalD
     private CaretTextReader _reader = null!;
     private InputHook _hook = null!;
     private long _sequence; // última tecla que já entrou no buffer
-    private (TypedWord Word, string Original, bool IsShortcut)? _undo;
+    private (TypedWord Word, string Original, bool IsShortcut, string Key)? _undo;
     // Desfeita, mas ainda não sabemos se foi recusa ou só um Backspace: depende do que você fizer em seguida
-    private TypedWord? _undone;
+    private (TypedWord Word, string Key)? _undone;
     private long _capitalized = -1; // onde pusemos a última maiúscula de começo de frase
     private long _lastKey = Environment.TickCount64;
 
     private nint _window;
     private bool _skipping; // em um campo que não devemos ler, até o próximo espaço
     // Touched: a palavra não foi digitada agora; você voltou a encostar nela
-    private sealed record Shown(int Id, TypedWord Word, IReadOnlyList<string> Suggestions, bool Touched, bool IsShortcut = false, bool IsBehind = false);
+    private sealed record Shown(int Id, TypedWord Word, IReadOnlyList<string> Suggestions, bool Touched, bool IsShortcut = false, bool IsBehind = false, string? Key = null);
     private Shown? _current;
     private bool _moved;
     private TypedWord? _justCorrected; // não reclama de novo do que você acabou de escolher
@@ -161,13 +161,16 @@ internal sealed class Corrector(Settings settings, SpellEngine engine, PersonalD
     /// <summary>"até as 12:00": a hora mostra que o "as" lá atrás era "às".</summary>
     private void LookBehind(bool ended, bool closed, bool canSuggest)
     {
-        if (engine.CurrentLanguage != Language.Portuguese || _buffer.InHindsight(ended, closed) is not { } found
-            || found.Word == _justCorrected || engine.ResistanceOf(found.Word.Text) is var resistance && resistance == Resistance.Ignore) return;
+        if (_current is not null) return; // já há uma sugestão para o que você acabou de digitar
+        var (text, start) = _buffer.Behind(ended);
+        if (engine.InHindsight(text, closed) is not { } fix) return;
+        var word = new TypedWord(fix.Word, true, start + fix.Index);
+        if (word == _justCorrected) return;
 
-        if (settings.AutoCorrect && resistance == Resistance.None)
-            Apply(new WorkItem.Apply(found.Word, found.Right, Automatic: true));
-        else if (canSuggest && _current is null && !TypedMore())
-            Show(found.Word, [found.Right], touched: false, behind: true);
+        if (settings.AutoCorrect && fix.IsSure)
+            Apply(new WorkItem.Apply(word, fix.Rights[0], Automatic: true, RefusalKey: fix.Key));
+        else if (canSuggest && !TypedMore())
+            Show(word, fix.Rights, touched: false, behind: fix);
     }
 
     /// <summary>"/mail" seguido de espaço ou pontuação vira o texto cadastrado.</summary>
@@ -299,27 +302,27 @@ internal sealed class Corrector(Settings settings, SpellEngine engine, PersonalD
         return WordExtractor.At(at.Text, start) is { } word && word.Position == start && word.Text.Length == selected.Trim().Length ? word : null;
     }
 
-    private void Show(TypedWord word, IReadOnlyList<string> suggestions, bool touched, bool behind = false)
+    private void Show(TypedWord word, IReadOnlyList<string> suggestions, bool touched, Hindsight.Fix? behind = null)
     {
         var caret = _caret.Locate(_window);
         int id = ++_lastId;
-        _current = new Shown(id, word, suggestions, touched, IsBehind: behind);
+        _current = new Shown(id, word, suggestions, touched, IsBehind: behind is not null, Key: behind?.Key);
         Diagnostic = $"Último cursor: {_caret.LastMethod}";
         // "as" já é uma palavra certa: não faz sentido oferecer o dicionário
-        _popup.BeginInvoke(() => _popup.ShowFor(id, behind ? null : word.Text, suggestions, caret));
+        _popup.BeginInvoke(() => _popup.ShowFor(id, behind is null ? word.Text : null, suggestions, caret));
     }
 
     private void OnAccept(int index)
     {
-        var (_, word, suggestions, touched, isShortcut, behind) = _current!;
+        var (_, word, suggestions, touched, isShortcut, behind, key) = _current!;
         HidePopup();
         if (touched) ApplyTouched(word, suggestions[index]);
-        else Apply(new WorkItem.Apply(word, suggestions[index], Automatic: false, isShortcut, KeepSpace: behind));
+        else Apply(new WorkItem.Apply(word, suggestions[index], Automatic: false, isShortcut, KeepSpace: behind, key));
     }
 
     private void Apply(WorkItem.Apply item)
     {
-        var (word, replacement, automatic, isShortcut, keepSpace) = item;
+        var (word, replacement, automatic, isShortcut, keepSpace, refusalKey) = item;
         keepSpace |= automatic;
         if (Native.GetForegroundWindow() != _window || _buffer.Plan(word, replacement, keepSpace) is not { } edit) return;
 
@@ -335,7 +338,8 @@ internal sealed class Corrector(Settings settings, SpellEngine engine, PersonalD
         _buffer.Commit(word, replacement, keepSpace);
         var corrected = word with { Text = replacement };
         _justCorrected = corrected;
-        if (automatic) _undo = (corrected, word.Text, isShortcut);
+        if (automatic) _undo = (corrected, word.Text, isShortcut, refusalKey ?? word.Text);
+        else if (refusalKey is not null) engine.Keep(refusalKey);
         else if (!isShortcut) engine.Learn(word.Text, replacement);
     }
 
@@ -343,7 +347,7 @@ internal sealed class Corrector(Settings settings, SpellEngine engine, PersonalD
     {
         if (_undo is not { } undo) return;
         _undo = null;
-        Revert(new WorkItem.Revert(undo.Word, undo.Original, ByUser: !undo.IsShortcut));
+        Revert(new WorkItem.Revert(undo.Word, undo.Original, ByUser: !undo.IsShortcut, undo.Key));
     }
 
     private void Revert(WorkItem.Revert item)
@@ -359,7 +363,7 @@ internal sealed class Corrector(Settings settings, SpellEngine engine, PersonalD
         _justCorrected = original;
         if (!item.ByUser) return;
 
-        _undone = original;
+        _undone = (original, item.RefusalKey ?? item.Original);
         // Se era isso mesmo que você queria escrever, é a hora de ensinar
         if (_buffer.IsLast(original)) Show(original, [item.Word.Text], touched: false);
     }
@@ -368,7 +372,7 @@ internal sealed class Corrector(Settings settings, SpellEngine engine, PersonalD
     private void ForgetErased()
     {
         if (_justCorrected is { } last && !_buffer.Contains(last)) _justCorrected = null;
-        if (_undone is { } undone && !_buffer.Contains(undone)) _undone = null;
+        if (_undone is { } undone && !_buffer.Contains(undone.Word)) _undone = null;
         if (_undo is { } undo && !_buffer.Contains(undo.Word)) _undo = null;
     }
 
@@ -378,8 +382,8 @@ internal sealed class Corrector(Settings settings, SpellEngine engine, PersonalD
     /// </summary>
     private void SettleUndo()
     {
-        if (_undone is { } undone && _buffer.Contains(undone)) engine.Refuse(undone.Text);
-        else if (_undo is { IsShortcut: false } undo && _buffer.Contains(undo.Word)) engine.Keep(undo.Original);
+        if (_undone is { } undone && _buffer.Contains(undone.Word)) engine.Refuse(undone.Key);
+        else if (_undo is { IsShortcut: false } undo && _buffer.Contains(undo.Word)) engine.Keep(undo.Key);
         (_undone, _undo) = (null, null);
     }
 

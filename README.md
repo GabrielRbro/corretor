@@ -100,8 +100,9 @@ e é coberto pelos testes. O resto fica em `Corretor.App`.
 
 ## Limites atuais
 
-- O contexto só funciona em português e com regras escolhidas. Para trás: "ele esta", "os menino". Para a frente
-  (`Hindsight`): "as 12:00", "as vezes eu", "esta fazendo", "da pra".
+- O contexto só funciona em português e com regras escolhidas. Para trás: "ele esta", "os menino", "ela está cansado".
+  Para a frente: "as 12:00", "as vezes eu" (`Hindsight`), "do jogos", "uma problema" (`PortugueseContext.Agree`).
+  O adjetivo é sempre só sugerido, porque "os setores público e privado" está certo.
 - Reencostar em uma palavra depende de o app informar o texto em volta do cursor.
 - Palavra fechada com Enter ou Tab não é corrigida: o texto já foi enviado ou o campo mudou. Com Shift+Enter é,
   no modo automático.
@@ -122,7 +123,8 @@ e é coberto pelos testes. O resto fica em `Corretor.App`.
 - WeCantSpell.Hunspell: MPL 1.1 / GPL 2.0 / LGPL 2.1.
 - `frequencia_*.txt`: adaptado do projeto FrequencyWords, de Hermit Dave (dados OpenSubtitles 2018),
   CC BY-SA 4.0. Filtrado pelos dicionários com `ferramentas/GerarFrequencia`.
-- `concordancia.txt`: gerado a partir do MorphoBr (Alencar, Rademaker e Cuconato), Apache 2.0.
+- `concordancia.txt` e `adjetivos.txt`: gerados a partir do MorphoBr (Alencar, Rademaker e Cuconato), Apache 2.0,
+  com estatísticas dos mesmos corpora abaixo.
 - `pares_pt.txt` e `nomes.txt`: extraídos dos corpora Universal Dependencies Bosque, GSD e PetroGold
   (CC BY-SA 4.0) e Porttinari (CC BY 4.0). Distribuído sob CC BY-SA 4.0.
-  Os três são gerados por `ferramentas/gerar_contexto.py`.
+  Todos são gerados por `ferramentas/gerar_contexto.py`.

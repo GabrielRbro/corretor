@@ -88,7 +88,7 @@ foreach (string line in """
     """.Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
 {
     int at = line.LastIndexOf(':');
-    Equal($"retroativa: {line[..at]}", line[(at + 1)..], Hindsight.Find(line[..at], closed: true)?.Right ?? "nada");
+    Equal($"retroativa: {line[..at]}", line[(at + 1)..], Hindsight.Find(line[..at], closed: true)?.Rights[0] ?? "nada");
 }
 
 string Before(string text) { int at = text.LastIndexOf(' ') + 1; return string.Join(" ", WordExtractor.Previous(text, at, 3)); }
@@ -328,6 +328,68 @@ Equal("erro em começo de frase", "Quando True", engine.FindMistake("Qaundo", []
 Equal("curitiba está certo", "True", (engine.FindMistake("curitiba") is null).ToString());
 Equal("nome em começo de frase", "True", (engine.FindMistake("Kowalczyk", [], 3, startsSentence: true) is null).ToString());
 Equal("palavra certa em começo de frase", "True", (engine.FindMistake("Hoje", [], 3, startsSentence: true) is null).ToString());
+
+// Concordância com o que vem depois. "!" = corrige sozinho, "?" = só sugere
+foreach (string line in """
+    do jogos:dos!
+    Do jogos:Dos!
+    no casa:na!
+    uma problema:um!
+    um pessoa:uma!
+    dos pessoas:das!
+    meu amigos:meus!
+    o jogos:os!
+    essa jogo:esse!
+    pelo ruas:pelas!
+    da jogos:dos dá?
+    isso da medo:do dá?
+    do jogo:nada
+    dos jogos:nada
+    a jogos:nada
+    o camisa:nada
+    o segurança:nada
+    ele o casa:nada
+    o lápis:nada
+    do gabriel:nada
+    o que:nada
+    um dos:nada
+    mil e uma coisas:nada
+    nosso pais:nada
+    um porta:nada
+    à sábado:a ao?
+    """.Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
+{
+    string[] p = line.Split(':');
+    var fix = engine.InHindsight(p[0], closed: true);
+    Equal($"concordância: {p[0]}", p[1], fix is null ? "nada" : string.Join(" ", fix.Rights) + (fix.IsSure ? "!" : "?"));
+}
+foreach (string line in """
+    os jogo:jogos?
+    dos jogo:jogos!
+    os menino:meninos!
+    os jogos novo:novos?
+    ela está cansado:cansada?
+    ela está muito cansado:cansada?
+    eles estão pronto:prontos?
+    a casa é bonito:bonita?
+    as meninas bonito:bonitas?
+    os jogos novos:nada
+    ela está cansada:nada
+    o preço das casas alto:nada
+    a entrada é proibido:nada
+    a casa é grande:nada
+    não os compra:nada
+    eu os jogo:nada
+    """.Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
+{
+    string[] p = line.Split(':');
+    int at = p[0].LastIndexOf(' ') + 1;
+    var found = engine.FindMistake(p[0][at..], WordExtractor.Previous(p[0], at, 3));
+    Equal($"concordância: {p[0]}", p[1], found is null ? "nada" : found.Suggestions[0] + (found.IsSure ? "!" : "?"));
+}
+for (int i = 0; i < 6; i++) engine.Refuse("do jogos");
+Equal("recusar vale só para o par", "nada dos", $"{engine.InHindsight("do jogos", true)?.Rights[0] ?? "nada"} {engine.InHindsight("do amigos", true)?.Rights[0] ?? "nada"}");
+engine.ForgetRefusals("do jogos");
 
 Equal("nome desconhecido passa", "True", (engine.FindMistake("Kowalczyk") is null).ToString());
 Equal("maiúscula com erro claro não passa", "Você", engine.FindMistake("Voce")?.Suggestions.FirstOrDefault() ?? "");

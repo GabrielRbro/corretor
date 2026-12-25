@@ -85,8 +85,10 @@ public sealed class SpellEngine
         if (Check(word))
         {
             string? better = LikelyTypo(word);
-            if (CurrentLanguage == Language.Portuguese) better ??= _context.Fix(word.ToLowerInvariant(), previous);
-            return better is null ? null : new([MatchCase(better, word)], false);
+            if (better is not null) return new([MatchCase(better, word)], false);
+            return CurrentLanguage == Language.Portuguese && _context.Fix(word.ToLowerInvariant(), previous) is { } fix
+                ? new([MatchCase(fix.Right, word)], fix.IsSure && mayAutoCorrect)
+                : null;
         }
 
         // Existe, mas falta o acento ("ta", "ate")
@@ -332,6 +334,17 @@ public sealed class SpellEngine
         // Quem já aceitou a correção várias vezes provavelmente desfez sem querer: precisa de mais recusas
         int extra = Math.Min(_learned.Accepted(word), 3);
         return (_learned.Count(word, word), RefusalsToSuggest + extra, RefusalsToIgnore + extra);
+    }
+
+    /// <summary>Um erro mais atrás, revelado pelo que acabou de ser digitado: "as 12:00", "do jogos".</summary>
+    /// <param name="closed">False no meio de uma palavra.</param>
+    public Hindsight.Fix? InHindsight(string text, bool closed)
+    {
+        if (CurrentLanguage != Language.Portuguese) return null;
+        var fix = Hindsight.Find(text, closed) ?? (closed ? _context.Agree(text, w => NameCase(w) is not null) : null);
+        if (fix is null) return null;
+        var resistance = ResistanceOf(fix.Key);
+        return resistance == Resistance.Ignore ? null : fix with { IsSure = fix.IsSure && resistance == Resistance.None };
     }
 
     public Resistance ResistanceOf(string word)

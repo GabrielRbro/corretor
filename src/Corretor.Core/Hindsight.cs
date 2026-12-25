@@ -8,7 +8,13 @@ namespace Corretor.Core;
 public static partial class Hindsight
 {
     /// <param name="Index">Onde está a palavra, no texto recebido.</param>
-    public readonly record struct Fix(int Index, string Word, string Right);
+    /// <param name="Rights">Da mais para a menos provável.</param>
+    /// <param name="IsSure">Dá para corrigir sem perguntar.</param>
+    /// <param name="Key">
+    /// Com que nome guardar uma recusa. Na concordância é "do jogos", e não "do":
+    /// recusar uma vez não pode calar todas as outras.
+    /// </param>
+    public sealed record Fix(int Index, string Word, IReadOnlyList<string> Rights, bool IsSure, string Key);
 
     // Em todas, o grupo "w" é a palavra a trocar, e o texto termina no que acabou de ser digitado.
 
@@ -42,6 +48,8 @@ public static partial class Hindsight
         BeforeSometimes = [.. "todas de para quantas entre foram eram são".Split(' ')],
         BeforeNoun = [.. "com para pra por de em sobre entre sem contra até desde após durante e ou que como é sendo toda".Split(' ')];
 
+    public static string WithCaseOf(string model, string s) => char.IsUpper(model[0]) ? char.ToUpper(s[0]) + s[1..] : s;
+
     /// <param name="text">O que foi digitado até aqui.</param>
     /// <param name="closed">False no meio de uma palavra, quando só a hora já dá para reconhecer.</param>
     public static Fix? Find(string text, bool closed)
@@ -60,7 +68,7 @@ public static partial class Hindsight
             if (before.Count > 0 && notAfter.Contains(before[0])) return null;
             // "entre as 10h e as 12h"
             if (right == "às" && before.Contains("entre")) return null;
-            return new Fix(w.Index, w.Value, char.IsUpper(w.Value[0]) ? char.ToUpper(right[0]) + right[1..] : right);
+            return new Fix(w.Index, w.Value, [WithCaseOf(w.Value, right)], true, w.Value);
         }
     }
 }
