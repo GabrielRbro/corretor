@@ -1,6 +1,5 @@
-# Publica uma versão nova. Para usar:
-#   1. aumente <Version> em Directory.Build.props e envie para a main;
-#   2. no GitHub: Actions -> Publicar versão -> Run workflow.
+# Publica uma versão nova. Quem chama é o testes.yml, quando <Version> aumenta e todos os testes passam.
+# Também dá para rodar à mão: Actions -> Publicar versão -> Run workflow.
 # Os programas instalados percebem a Release e se atualizam sozinhos.
 name: Publicar versão
 on:
@@ -9,6 +8,7 @@ on:
       novidades:
         description: O que mudou (aparece no programa)
         required: false
+  workflow_call:
 permissions:
   contents: write
 jobs:
@@ -23,6 +23,7 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
+          TYPED: ${{ inputs.novidades }}
         run: |
           version=$(sed -n 's:.*<Version>\(.*\)</Version>.*:\1:p' Directory.Build.props)
           if gh release view "v$version" >/dev/null 2>&1; then
@@ -30,6 +31,10 @@ jobs:
             exit 1
           fi
           echo "VERSION=$version" >> "$GITHUB_ENV"
+          # O texto do arquivo só vale se for desta versão
+          notes="$TYPED"
+          if [ -z "$notes" ] && [ "$(head -n 1 novidades.txt | tr -d '\r')" = "$version" ]; then notes=$(tail -n +2 novidades.txt); fi
+          { echo 'NOTES<<FIM_DAS_NOVIDADES'; echo "${notes:-Correções e melhorias.}"; echo 'FIM_DAS_NOVIDADES'; } >> "$GITHUB_ENV"
       - name: Testes
         run: dotnet run -c Release --project tests/Corretor.Tests
       - name: Gerar o programa (não exige .NET instalado)
@@ -47,20 +52,17 @@ jobs:
           if ($LASTEXITCODE) { throw 'O instalador nao foi gerado' }
       - name: Compactar
         shell: pwsh
-        env:
-          NOTES: ${{ inputs.novidades }}
         run: |
           Compress-Archive -Path publicado/* -DestinationPath Corretor-win-x64.zip
           # É este arquivo que os programas instalados consultam
           [ordered]@{
             versao    = $env:VERSION
             sha256    = (Get-FileHash Corretor-win-x64.zip -Algorithm SHA256).Hash
-            novidades = $env:NOTES ? $env:NOTES : 'Correções e melhorias.'
+            novidades = $env:NOTES
           } | ConvertTo-Json | Set-Content versao.json -Encoding utf8NoBOM
           Get-Content versao.json
       - name: Criar a Release
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-          NOTES: ${{ inputs.novidades }}
-        run: gh release create "v$VERSION" Corretor-Instalador.exe Corretor-win-x64.zip versao.json --target "$GITHUB_SHA" --title "Corretor $VERSION" --notes "${NOTES:-Correções e melhorias.}"
+        run: gh release create "v$VERSION" Corretor-Instalador.exe Corretor-win-x64.zip versao.json --target "$GITHUB_SHA" --title "Corretor $VERSION" --notes "$NOTES"

@@ -63,9 +63,11 @@ dotnet run --project tests/Corretor.Tests
 
 ## Publicar uma versão
 
-1. Aumente `<Version>` em `Directory.Build.props` e envie para a `main`.
-2. No GitHub: **Actions → Publicar versão → Run workflow**.
-3. Ele roda os testes, gera o programa e cria a Release.
+1. Aumente `<Version>` em `Directory.Build.props` e escreva o que mudou em `novidades.txt` (a primeira linha é o número da versão).
+2. Envie para a `main`. Se todos os testes passarem, o GitHub gera o programa e cria a Release sozinho.
+
+Sem aumentar `<Version>`, nada é publicado. Se um teste falhar, também não: conserte e envie de novo, com o mesmo número.
+Para publicar à mão: **Actions → Publicar versão → Run workflow**.
 
 O repositório precisa ser público, porque os programas instalados consultam as Releases sem senha.
 

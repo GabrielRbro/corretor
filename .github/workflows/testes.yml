@@ -98,3 +98,31 @@ jobs:
           "Rodando: $($running.Path)"
           if (@($running).Count -ne 1 -or $running.Path -notlike '*velha*') { throw 'Nao reabriu direito' }
           Stop-Process $running; Stop-Process $web
+
+  # Versão nova na main e tudo certo nos testes: publica sozinho
+  versao:
+    needs: testes
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    outputs:
+      nova: ${{ steps.ver.outputs.nova }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: ver
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(sed -n 's:.*<Version>\(.*\)</Version>.*:\1:p' Directory.Build.props)
+          released=$(gh release list --limit 100 --json tagName --jq '.[].tagName')
+          newest=$(printf '%s\n' "${released//v/}" "$version" | sort -V | tail -n 1)
+          nova=false
+          # A 0.11.0 é anterior à publicação automática: essa sai à mão
+          if [ "$version" != 0.11.0 ] && [ "$newest" = "$version" ] && ! grep -qxF "v$version" <<< "$released"; then nova=true; fi
+          echo "Versão $version, publicar: $nova"
+          echo "nova=$nova" >> "$GITHUB_OUTPUT"
+  publicar:
+    needs: versao
+    if: needs.versao.outputs.nova == 'true'
+    permissions:
+      contents: write
+    uses: ./.github/workflows/publicar.yml
