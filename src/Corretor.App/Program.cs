@@ -38,17 +38,18 @@ internal static class Program
         var shortcuts = new Shortcuts(Settings.ShortcutsPath);
         var learned = new LearnedCorrections(Settings.LearnedPath);
         var habits = new TypingHabits(Settings.HabitsPath);
+        var diary = new ErrorDiary(Settings.DiaryPath);
         var engine = SpellEngine.Load(Path.Combine(AppContext.BaseDirectory, "dicionarios"), personal, learned, habits);
         (engine.UsePortuguese, engine.UseEnglish) = (settings.Portuguese, settings.English);
 
         // Três threads: esta (janelas e ícone), a do hook e a de ortografia.
         // Assim nem a ortografia nem a interface atrasam a sua digitação.
         var state = new PopupState();
-        var corrector = new Corrector(settings, engine, personal, shortcuts, state);
+        var corrector = new Corrector(settings, engine, personal, shortcuts, diary, state);
         using var popup = new SuggestionPopup(state, corrector.Post);
-        using var tray = new TrayIcon(new(settings, engine, personal, learned, habits, shortcuts, corrector, new Updater()));
+        using var tray = new TrayIcon(new(settings, engine, personal, learned, habits, diary, shortcuts, corrector, new Updater()));
 
-        var hook = new InputHook(state, corrector.Post, () => !corrector.Paused && (settings.AutoCorrect || settings.CapitalizeNames));
+        var hook = new InputHook(state, corrector.Post, corrector.CorrectsBeforeLine);
         var hookThread = new Thread(hook.Run) { IsBackground = true, Name = "Hook", Priority = ThreadPriority.Highest };
         hookThread.Start();
         corrector.Start(popup, hook);

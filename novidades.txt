@@ -1,2 +1,2 @@
-0.11.0
-Corrige palavras com dois erros juntos ("possivecl"), usa a palavra seguinte para decidir quando há dúvida e aprende o seu jeito de errar.
+0.12.0
+Regras por app (só sugerir, corrigir sozinho ou ignorar), correção da última palavra antes do Enter em apps de conversa e um diário de erros opcional.

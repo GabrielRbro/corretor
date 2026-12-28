@@ -292,10 +292,24 @@ internal sealed class ItemList<T> : Panel where T : notnull
         _list.DrawItem += Draw;
         _list.SelectedIndexChanged += (_, _) => { _list.Invalidate(); SelectionChanged?.Invoke(); };
         _list.KeyDown += (_, e) => { if (e.KeyCode == Keys.Delete) DeletePressed?.Invoke(); };
+        // Encolheu: o item escolhido continua à vista
+        _list.SizeChanged += (_, _) =>
+        {
+            int visible = Math.Max(1, _list.ClientSize.Height / _list.ItemHeight);
+            if (_list.SelectedIndex >= _list.TopIndex + visible) _list.TopIndex = _list.SelectedIndex - visible + 1;
+        };
         Controls.Add(_list);
     }
 
     public IReadOnlyList<T> Selected => _list.SelectedItems.Cast<object>().OfType<T>().ToList();
+
+    public void Select(T item)
+    {
+        int index = _list.Items.IndexOf(item);
+        if (index < 0) return;
+        _list.ClearSelected();
+        _list.SelectedIndex = index;
+    }
 
     public void Show(IReadOnlyList<T> items, string filter)
     {

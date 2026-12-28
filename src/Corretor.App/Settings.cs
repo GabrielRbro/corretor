@@ -13,6 +13,7 @@ internal sealed class Settings
     public static string DictionaryPath { get; } = Path.Combine(Folder, "dicionario.txt");
     public static string LearnedPath { get; } = Path.Combine(Folder, "aprendizado.txt");
     public static string HabitsPath { get; } = Path.Combine(Folder, "habitos.txt");
+    public static string DiaryPath { get; } = Path.Combine(Folder, "diario.txt");
     public static string ShortcutsPath { get; } = Path.Combine(Folder, "atalhos.json");
 
     private static readonly JsonSerializerOptions Json = new()
@@ -35,6 +36,9 @@ internal sealed class Settings
     public bool Portuguese { get; set; } = true;
     public bool English { get; set; } = true;
 
+    /// <summary>Guarda no PC as correções desfeitas e as palavras reescritas, com poucas palavras em volta.</summary>
+    public bool Diary { get; set; }
+
     /// <summary>Procura versões novas no GitHub. Com false, só quando você pedir.</summary>
     public bool AutoUpdate { get; set; } = true;
 
@@ -48,6 +52,48 @@ internal sealed class Settings
         // IDEs
         "Code", "Cursor", "devenv", "rider64",
     ];
+
+    // Regras por app. Valem as mesmas observações de ExcludedApps.
+    public string[] SuggestOnlyApps { get; set; } = ["WINWORD", "EXCEL"];
+    public string[] AutoCorrectApps { get; set; } = [];
+
+    /// <summary>Apps de conversa, em que Enter envia a mensagem: a última palavra é corrigida antes.</summary>
+    public string[] EnterApps { get; set; } = ["WhatsApp", "WhatsApp.Root", "Telegram", "Discord", "Slack", "ms-teams", "claude"];
+
+    private static bool Has(string[] apps, string app) => apps.Contains(app, StringComparer.OrdinalIgnoreCase);
+
+    public AppMode ModeOf(string app) => Has(ExcludedApps, app) ? AppMode.Ignore
+        : Has(SuggestOnlyApps, app) ? AppMode.Suggest
+        : Has(AutoCorrectApps, app) ? AppMode.Correct
+        : AppMode.Default;
+
+    public bool CorrectsAloneIn(string app) => ModeOf(app) switch
+    {
+        AppMode.Ignore or AppMode.Suggest => false,
+        AppMode.Correct => true,
+        _ => AutoCorrect,
+    };
+
+    public bool HasEnterRule(string app) => Has(EnterApps, app);
+
+    public bool CorrectsBeforeEnter(string app) => HasEnterRule(app) && CorrectsAloneIn(app);
+
+    public IEnumerable<string> AppsWithRules =>
+        ExcludedApps.Concat(SuggestOnlyApps).Concat(AutoCorrectApps).Concat(EnterApps).Distinct(StringComparer.OrdinalIgnoreCase);
+
+    public void SetRule(string app, AppMode mode, bool beforeEnter)
+    {
+        ExcludedApps = Change(ExcludedApps, mode == AppMode.Ignore);
+        SuggestOnlyApps = Change(SuggestOnlyApps, mode == AppMode.Suggest);
+        AutoCorrectApps = Change(AutoCorrectApps, mode == AppMode.Correct);
+        EnterApps = Change(EnterApps, beforeEnter);
+
+        string[] Change(string[] apps, bool add)
+        {
+            var others = apps.Where(a => !a.Equals(app, StringComparison.OrdinalIgnoreCase));
+            return add ? [.. others, app] : [.. others];
+        }
+    }
 
     public static Settings Load()
     {
@@ -107,3 +153,6 @@ internal sealed class Settings
         }
     }
 }
+
+/// <summary>O que fazer em um app. Default é o que está na página Geral.</summary>
+internal enum AppMode { Default, Suggest, Correct, Ignore }

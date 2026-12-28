@@ -39,7 +39,8 @@ Esses atalhos só são capturados enquanto a sugestão está na tela.
 - **Atalhos de texto:** `@mail` ou `/mail` vira o seu e-mail; cadastre quantos quiser.
 - **Meu dicionário:** suas palavras.
 - **O que ele aprendeu:** as correções que você escolheu, as que recusou e o seu jeito de errar.
-- **Apps ignorados:** onde ele não lê nada.
+- **Diário de erros:** desligado de início. Anota as correções que você desfez e as palavras que reescreveu.
+- **Regras por app:** só sugerir, corrigir sozinho, ignorar (não lê nada) e corrigir antes do Enter.
 - **Atualizações:** versão, consulta e novidades.
 
 Em "Corrigir sozinho", ele só mexe quando tem certeza; na dúvida, continua sugerindo. `Backspace` logo depois
@@ -118,18 +119,21 @@ e é coberto pelos testes. O resto fica em `Corretor.App`.
 - A palavra seguinte só desempata se vier logo depois de um espaço, e só com vantagem grande: ele resolve cerca de
   um terço das dúvidas. As outras continuam como sugestão.
 - Reencostar em uma palavra depende de o app informar o texto em volta do cursor.
-- Palavra fechada com Enter ou Tab não é corrigida: o texto já foi enviado ou o campo mudou. Com Shift+Enter é,
+- Palavra fechada com Tab não é corrigida, porque o campo mudou. Com Enter, só nos apps marcados em Regras por app
+  (os de conversa já vêm marcados) e quando não há dúvida, porque a mensagem é enviada. Com Shift+Enter é sempre,
   no modo automático.
+- WhatsApp e outros abertos no navegador seguem a regra do navegador, não a do app.
 - Em apps que não informam onde está o cursor, a janela abre perto do campo ou no canto do app.
 - Nomes que também são palavras comuns (Rosa, Natal) não ganham maiúscula sozinhos. Dos compostos, ele conhece
   uma lista (São Paulo, Porto Alegre...), em `SpellEngine`.
 - Não vê o que é digitado em janelas abertas como administrador.
 - Campos de senha são ignorados quando o app informa ao Windows que o campo é de senha.
-  Se algum app seu não informar, adicione-o em Apps ignorados.
-- Nada do que você digita é gravado em disco; só ficam as palavras que você
+  Se algum app seu não informar, adicione-o em Regras por app, como Ignorar.
+- Com o diário desligado, nada do que você digita é gravado em disco; só ficam as palavras que você
   adicionar (`dicionario.txt`), os pares errado/certo que você escolher (`aprendizado.txt`)
   e a contagem das letras que você troca (`habitos.txt`, sem palavras), todos em
   `%APPDATA%\Corretor`. Apagar o arquivo apaga o aprendizado.
+  O diário, se você ligar, grava também até 5 palavras em volta de cada erro em `diario.txt`.
 
 ## Licenças de terceiros
 

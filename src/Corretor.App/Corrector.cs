@@ -7,7 +7,7 @@ namespace Corretor.App;
 /// O centro do programa: consome a fila em uma thread própria, verifica as palavras,
 /// manda mostrar as sugestões e aplica a que você escolher.
 /// </summary>
-internal sealed class Corrector(Settings settings, SpellEngine engine, PersonalDictionary personal, Shortcuts shortcuts, PopupState state)
+internal sealed class Corrector(Settings settings, SpellEngine engine, PersonalDictionary personal, Shortcuts shortcuts, ErrorDiary diary, PopupState state)
 {
     private const int MaxSuggestions = 3;
     private const int TouchDelay = 200; // ms parado em uma palavra até olharmos para ela
@@ -22,7 +22,7 @@ internal sealed class Corrector(Settings settings, SpellEngine engine, PersonalD
     private long _sequence; // última tecla que já entrou no buffer
     private (TypedWord Word, string Original, bool IsShortcut, string Key)? _undo;
     // Desfeita, mas ainda não sabemos se foi recusa ou só um Backspace: depende do que você fizer em seguida
-    private (TypedWord Word, string Key)? _undone;
+    private (TypedWord Word, string Key, string Correction)? _undone;
     // A última correção automática e o que estava escrito: "pore" pode ter virado "por" antes de chegar o "xemplo"
     private (TypedWord Word, string Original)? _lastAutomatic;
     // Errada, mas com mais de uma correção possível: a próxima palavra pode desempatar
@@ -31,6 +31,11 @@ internal sealed class Corrector(Settings settings, SpellEngine engine, PersonalD
     private long _lastKey = Environment.TickCount64;
 
     private nint _window;
+    // O hook pergunta por ele a cada Enter, sem poder esperar: por isso fica guardado
+    private volatile App _app = new(0, "");
+    private sealed record App(nint Window, string Name);
+    private bool AutoCorrect => settings.CorrectsAloneIn(_app.Name);
+    private readonly Rewrites _rewrites = new();
     private bool _skipping; // em um campo que não devemos ler, até o próximo espaço
     // Touched: a palavra não foi digitada agora; você voltou a encostar nela
     private sealed record Shown(int Id, TypedWord Word, IReadOnlyList<string> Suggestions, bool Touched, bool IsShortcut = false, bool IsBehind = false, string? Key = null);
@@ -45,6 +50,13 @@ internal sealed class Corrector(Settings settings, SpellEngine engine, PersonalD
 
     /// <summary>Como o cursor foi achado da última vez, para diagnóstico.</summary>
     public string Diagnostic { get; private set; } = "";
+
+    /// <summary>Vale a pena segurar este Enter para olhar a última palavra? Chamado pela thread do hook.</summary>
+    public bool CorrectsBeforeLine(nint window, bool shift)
+    {
+        if (Paused || _app is not { } app || app.Window != window) return false;
+        return shift ? settings.CorrectsAloneIn(app.Name) || settings.CapitalizeNames : settings.CorrectsBeforeEnter(app.Name);
+    }
 
     public void Post(WorkItem item) => _queue.Add(item);
 
@@ -84,8 +96,14 @@ internal sealed class Corrector(Settings settings, SpellEngine engine, PersonalD
                 case WorkItem.Revert revert: Revert(revert); break;
                 case WorkItem.BeforeNewLine line:
                     // Uma palavra ainda sem correção certa fica como está: a sugestão não teria onde aparecer
-                    if (line.Window == _window && !_skipping && !Paused && !ExpandShortcut(_buffer.CurrentTrigger) && line.CanCorrect)
+                    if (line.Window == _window && !_skipping && !Paused && !ExpandShortcut(_buffer.CurrentTrigger) && line.Kind != NewLine.Plain)
                     {
+                        if (line.Kind == NewLine.Send)
+                        {
+                            CorrectBeforeSending();
+                            _hook.Release();
+                            break;
+                        }
                         var last = _buffer.Flush();
                         if (last.Count == 0 || !FixSpacing(ended: false, canSuggest: false))
                         {
@@ -120,6 +138,7 @@ internal sealed class Corrector(Settings settings, SpellEngine engine, PersonalD
             _buffer.Reset();
             _skipping = false;
             _window = window;
+            _app = new App(window, FocusGuard.AppOf(window));
             HidePopup();
             if (Paused) return;
         }
@@ -149,6 +168,7 @@ internal sealed class Corrector(Settings settings, SpellEngine engine, PersonalD
         if (key.Kind == KeyKind.Backspace) ForgetErased();
         if (words.Count > 0) SettleUndo();
         else if (key.Kind == KeyKind.Char) RevertInsideAddress();
+        NoteRewrites(words);
 
         // Mudou a palavra ou começou a próxima: a sugestão ficou para trás
         if (_current is { } shown && (shown.Touched || !_buffer.Contains(shown.Word)
@@ -194,7 +214,7 @@ internal sealed class Corrector(Settings settings, SpellEngine engine, PersonalD
 
         var word = new TypedWord(typed, true, start + fix.Index);
         if (word == _justCorrected || typed == fix.Rights[0]) return false;
-        if (settings.AutoCorrect && fix.IsSure)
+        if (AutoCorrect && fix.IsSure)
             Apply(new WorkItem.Apply(word, fix.Rights[0], Automatic: true, RefusalKey: fix.Key, Original: fix.Word));
         // Se já veio mais uma palavra depois, a sugestão apareceu na hora dela
         else if (canSuggest && fix.Index + typed.Length == text.Length && !TypedMore())
@@ -213,7 +233,7 @@ internal sealed class Corrector(Settings settings, SpellEngine engine, PersonalD
         var next = words[0];
         // Só se vier logo depois, na mesma frase
         long end = word.Position + word.Text.Length;
-        if (!settings.AutoCorrect || !_buffer.Contains(word) || word == _justCorrected || next.Position != end + 1 || _buffer.From(word)[word.Text.Length] != ' '
+        if (!AutoCorrect || !_buffer.Contains(word) || word == _justCorrected || next.Position != end + 1 || _buffer.From(word)[word.Text.Length] != ' '
             || engine.Reconsider(word.Text, previous, next.Text) is not { } right) return words;
         if (settings.CapitalizeNames) right = engine.NameCase(right) ?? right;
 
@@ -232,7 +252,7 @@ internal sealed class Corrector(Settings settings, SpellEngine engine, PersonalD
         var word = new TypedWord(fix.Word, true, start + fix.Index);
         if (word == _justCorrected) return;
 
-        if (settings.AutoCorrect && fix.IsSure)
+        if (AutoCorrect && fix.IsSure)
             Apply(new WorkItem.Apply(word, fix.Rights[0], Automatic: true, RefusalKey: fix.Key));
         else if (canSuggest && !TypedMore())
             Show(word, fix.Rights, touched: false, behind: fix);
@@ -269,7 +289,7 @@ internal sealed class Corrector(Settings settings, SpellEngine engine, PersonalD
     }
 
     /// <param name="returning">Você voltou à palavra apagando, em vez de terminá-la agora.</param>
-    private void Evaluate(IReadOnlyList<TypedWord> words, bool returning, bool canSuggest)
+    private void Evaluate(IReadOnlyList<TypedWord> words, bool returning, bool canSuggest, bool onlyObvious = false)
     {
         foreach (var word in words)
             // Depois de Enter ou Tab a palavra já ficou para trás, em outra linha ou campo
@@ -284,11 +304,13 @@ internal sealed class Corrector(Settings settings, SpellEngine engine, PersonalD
                     mistake = mistake with { Suggestions = mistake.Suggestions.Select(s => engine.NameCase(s) ?? s).ToList() };
 
                 // Sozinho só em palavra recém-fechada e vista desde o começo; ao voltar em uma, é você quem manda
-                if (settings.AutoCorrect && mistake.IsSure && word.StartKnown && !returning)
+                bool obvious = !onlyObvious || mistake.Suggestions.Count == 1
+                    || mistake.Suggestions.Count > 0 && EditCost.RemoveAccents(mistake.Suggestions[0]).Equals(EditCost.RemoveAccents(word.Text), StringComparison.OrdinalIgnoreCase);
+                if (AutoCorrect && mistake.IsSure && obvious && word.StartKnown && !returning)
                     Apply(new WorkItem.Apply(word, mistake.Suggestions[0], Automatic: true));
                 else
                 {
-                    if (settings.AutoCorrect && word.StartKnown && !returning && mistake.Suggestions.Count > 1)
+                    if (AutoCorrect && word.StartKnown && !returning && mistake.Suggestions.Count > 1)
                         _doubt = (word, _buffer.Before(word, PortugueseContext.Words));
                     if (canSuggest && !TypedMore()) Show(word, mistake.Suggestions, touched: false);
                 }
@@ -305,6 +327,22 @@ internal sealed class Corrector(Settings settings, SpellEngine engine, PersonalD
         return null;
     }
 
+    /// <summary>
+    /// Em um app de conversa, Enter envia: não há como ver nem desfazer. Então só mexe se havia uma única correção
+    /// possível, ou se só faltava o acento.
+    /// </summary>
+    private void CorrectBeforeSending()
+    {
+        // ":smi", "@gab" e "/gif" abrem listas do próprio app, e o Enter é para elas
+        if (_buffer.Behind(ended: false).Text.Split((char[]?)null).Last() is [':' or '@' or '/' or '#', ..]) return;
+        var last = _buffer.Flush();
+        NoteRewrites(last);
+        if (last.Count == 0) return;
+        if (!FixSpacing(ended: false, canSuggest: false)) Evaluate(last, returning: false, canSuggest: false, onlyObvious: true);
+        _undo = null; // você não viu a correção: deixar passar não quer dizer que gostou
+        HidePopup();
+    }
+
     /// <summary>Você digitou uma letra: se é minúscula e abre uma frase ou uma linha, vira maiúscula na hora.</summary>
     private void CheckStart(bool newWord)
     {
@@ -315,7 +353,7 @@ internal sealed class Corrector(Settings settings, SpellEngine engine, PersonalD
 
         var start = _buffer.StartOfCurrent;
         // Primeira palavra depois de um clique: pergunta ao app se o campo está vazio ali
-        if (start == StartKind.Unknown && newWord && (settings.AutoCorrect || settings.CapitalizeSentences || settings.CapitalizeLines || settings.CapitalizeNames))
+        if (start == StartKind.Unknown && newWord && (AutoCorrect || settings.CapitalizeSentences || settings.CapitalizeLines || settings.CapitalizeNames))
             start = AskStart();
 
         if (start == StartKind.Sentence && settings.CapitalizeSentences || start == StartKind.Line && settings.CapitalizeLines)
@@ -405,6 +443,7 @@ internal sealed class Corrector(Settings settings, SpellEngine engine, PersonalD
             return;
         }
         _buffer.Commit(word, replacement, keepSpace);
+        _rewrites.Changed(word, replacement);
         var corrected = word with { Text = replacement };
         _justCorrected = corrected;
         if (automatic)
@@ -432,14 +471,30 @@ internal sealed class Corrector(Settings settings, SpellEngine engine, PersonalD
             return;
         }
         _buffer.Commit(item.Word, item.Original, keepSpace: true);
+        _rewrites.Changed(item.Word, item.Original);
         var original = item.Word with { Text = item.Original };
         _justCorrected = original;
         if (!item.ByUser) return;
 
         _lastAutomatic = null;
-        _undone = (original, item.RefusalKey ?? item.Original);
+        _undone = (original, item.RefusalKey ?? item.Original, item.Word.Text);
         // Se era isso mesmo que você queria escrever, é a hora de ensinar
         if (_buffer.IsLast(original)) Show(original, [item.Word.Text], touched: false);
+    }
+
+    /// <summary>Você apagou e reescreveu uma palavra já terminada: é um erro que nos escapou ou que nós fizemos.</summary>
+    private void NoteRewrites(IReadOnlyList<TypedWord> words)
+    {
+        foreach (var word in words)
+            if (_rewrites.Finish(word) is { } old) Note(DiaryKind.Rewritten, word, old.Typed, old.Left);
+    }
+
+    private void Note(DiaryKind kind, TypedWord word, string typed, string left)
+    {
+        if (!settings.Diary) return;
+        string from = _buffer.From(word);
+        string after = from.Length > word.Text.Length ? from[word.Text.Length..] : "";
+        diary.Add(new DiaryEntry(kind, typed, left, word.Text, ErrorDiary.Around(_buffer.Before(word, 3), word.Text, after)));
     }
 
     /// <summary>Apagou a palavra: o que decidimos sobre ela não vale para a mesma palavra digitada ali de novo.</summary>
@@ -456,7 +511,11 @@ internal sealed class Corrector(Settings settings, SpellEngine engine, PersonalD
     /// </summary>
     private void SettleUndo()
     {
-        if (_undone is { } undone && _buffer.Contains(undone.Word)) engine.Refuse(undone.Key);
+        if (_undone is { } undone && _buffer.Contains(undone.Word))
+        {
+            engine.Refuse(undone.Key);
+            Note(DiaryKind.Undone, undone.Word, undone.Word.Text, undone.Correction);
+        }
         else if (_undo is { IsShortcut: false } undo && _buffer.Contains(undo.Word))
         {
             engine.Keep(undo.Key);

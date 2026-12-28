@@ -10,7 +10,7 @@ namespace Corretor.App;
 /// sistema inteiro, e remove em silêncio um hook que demora. Por isso aqui só traduzimos
 /// a tecla e entregamos adiante: a ortografia roda em outra thread.
 /// </summary>
-internal sealed class InputHook(PopupState popup, Action<WorkItem> post, Func<bool> correctsAlone)
+internal sealed class InputHook(PopupState popup, Action<WorkItem> post, Func<nint, bool, bool> correctsBeforeLine)
 {
     private readonly KeyTranslator _translator = new();
     private readonly HashSet<uint> _swallowed = [];
@@ -19,7 +19,7 @@ internal sealed class InputHook(PopupState popup, Action<WorkItem> post, Func<bo
     private readonly Queue<(Native.KBDLLHOOKSTRUCT Key, bool Up)> _held = new();
     private bool _writing;
 
-    // Se a ortografia não responder nesse tempo, o Shift+Enter segue sem correção
+    // Se a ortografia não responder nesse tempo, o Enter segue sem correção
     private const int MaxHold = 400; // ms
     private const int WM_RELEASE = Native.WM_APP + 1;
     private nuint _holdTimer;
@@ -120,12 +120,12 @@ internal sealed class InputHook(PopupState popup, Action<WorkItem> post, Func<bo
     }
 
     /// <summary>Segura esta tecla e as próximas até a ortografia terminar.</summary>
-    private void Hold(Native.KBDLLHOOKSTRUCT key, bool canCorrect)
+    private void Hold(Native.KBDLLHOOKSTRUCT key, nint window, NewLine kind)
     {
         _held.Enqueue((key, false));
         _writing = true;
         _holdTimer = Native.SetTimer(0, 0, MaxHold, 0);
-        post(new WorkItem.BeforeNewLine(Native.GetForegroundWindow(), canCorrect));
+        post(new WorkItem.BeforeNewLine(window, kind));
     }
 
     /// <summary>Terminou de olhar a última palavra: deixa a quebra de linha passar.</summary>
@@ -161,10 +161,16 @@ internal sealed class InputHook(PopupState popup, Action<WorkItem> post, Func<bo
         }
 
         if (key.vkCode == Native.VK_RETURN && key.dwExtraInfo != TextInjector.ReplaySignature && wParam == Native.WM_KEYDOWN
-            && !Down(Native.VK_CONTROL) && !Down(Native.VK_MENU) && (popup.AtShortcut || Down(Native.VK_SHIFT) && correctsAlone()))
+            && !Down(Native.VK_CONTROL) && !Down(Native.VK_MENU))
         {
-            Hold(key, canCorrect: Down(Native.VK_SHIFT) && correctsAlone());
-            return 1;
+            bool shift = Down(Native.VK_SHIFT);
+            nint target = Native.GetForegroundWindow();
+            bool corrects = correctsBeforeLine(target, shift);
+            if (corrects || popup.AtShortcut)
+            {
+                Hold(key, target, !corrects ? NewLine.Plain : shift ? NewLine.Break : NewLine.Send);
+                return 1;
+            }
         }
 
         Interlocked.Exchange(ref _lastKey, Stopwatch.GetTimestamp());

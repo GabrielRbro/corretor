@@ -95,6 +95,32 @@ internal static class Program
             Check("desfazer", "A voce ", () => { Type("a voce ", 60); Thread.Sleep(600); Press(Keys.Back); });
         }
 
+        string me = Process.GetCurrentProcess().ProcessName;
+        using (Start(autoCorrect: true, capitals: false, rules: $", \"Diary\": true, \"EnterApps\": [\"{me}\"]"))
+        {
+            foreach (int delay in new[] { 90, 25 })
+                Check($"Enter corrige a última palavra, {delay} ms", "eu não\r\nvocê viu\r\nbem possível\r\n", () => Type("eu nao\nvoce viu\nbem possivecl\n", delay));
+            Check("Enter na dúvida não mexe", "vi amanhca\r\nok", () => Type("vi amanhca\nok", 60));
+            Check("Enter não mexe em listas do app", "oi :voce\r\n@voce\r\n", () => Type("oi :voce\n@voce\n", 60));
+            Check("Enter com letra roubada", "por exemplo\r\nok", () => Type("pore xemplo\nok", 60));
+            Check("Enters seguidos", "oi\r\n\r\n\r\nnão ", () => Type("oi\n\n\nnao ", 40));
+            Check("para o diário", "a nao sei o jogos ", () =>
+            {
+                Type("a nao ", 60); Thread.Sleep(500); Press(Keys.Back); Type("sei ", 60);
+                Type("o jogo ", 60); Thread.Sleep(300); Press(Keys.Back); Type("s ", 60);
+            });
+            string diary = File.ReadAllText(Path.Combine(Data, "diario.txt"));
+            Console.WriteLine(diary);
+            if (!diary.Contains("Undone\tnao\tnão\tnao\ta [nao] sei") || !diary.Contains("Rewritten\tjogo\tjogo\tjogos\t")) { _failures++; Console.WriteLine("FALHOU  diário"); }
+        }
+        using (Start(autoCorrect: true, capitals: false, rules: $", \"SuggestOnlyApps\": [\"{me}\"], \"EnterApps\": [\"{me}\"]"))
+        {
+            Check("app que só sugere", "eu nao vou\r\nvoce\r\n", () => Type("eu nao vou\nvoce\n", 60));
+            if (File.Exists(Path.Combine(Data, "diario.txt"))) { _failures++; Console.WriteLine("FALHOU  o diário começou sem ser ligado"); }
+        }
+        using (Start(autoCorrect: false, capitals: false, rules: $", \"AutoCorrectApps\": [\"{me}\"]"))
+            Check("app que corrige sozinho", "eu não vou\r\nvoce\r\n", () => Type("eu nao vou\nvoce\n", 60));
+
         // Atalhos valem até no modo que só sugere
         using (Start(autoCorrect: false, capitals: false, shortcuts: """[{"Name":"mail","Text":"fulano@exemplo.com"},{"Name":"end","Text":"Rua A, 10\nSao Paulo"}]"""))
         {
@@ -160,14 +186,14 @@ internal static class Program
         public void Dispose() { process.Kill(); process.WaitForExit(); process.Dispose(); Thread.Sleep(500); }
     }
 
-    private static Running Start(bool autoCorrect, bool capitals, string? shortcuts = null)
+    private static Running Start(bool autoCorrect, bool capitals, string? shortcuts = null, string rules = "")
     {
         Directory.CreateDirectory(Data);
         foreach (string file in Directory.GetFiles(Data)) File.Delete(file);
         if (shortcuts is not null) File.WriteAllText(Path.Combine(Data, "atalhos.json"), shortcuts);
         string caps = capitals ? "true" : "false";
         File.WriteAllText(Path.Combine(Data, "config.json"),
-            $$"""{ "AutoCorrect": {{(autoCorrect ? "true" : "false")}}, "AutoUpdate": false, "CapitalizeSentences": {{caps}}, "CapitalizeLines": {{caps}}, "CapitalizeNames": {{caps}} }""");
+            $$"""{ "AutoCorrect": {{(autoCorrect ? "true" : "false")}}, "AutoUpdate": false, "CapitalizeSentences": {{caps}}, "CapitalizeLines": {{caps}}, "CapitalizeNames": {{caps}}{{rules}} }""");
         var process = Process.Start(_exe, "--minimizado");
         Thread.Sleep(10_000);
         if (process.HasExited) throw new Exception($"O Corretor fechou sozinho ({process.ExitCode})");

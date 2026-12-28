@@ -16,8 +16,7 @@ internal sealed class FocusGuard(Settings settings, IUIAutomation automation)
         {
             Native.GetWindowThreadProcessId(window, out uint pid);
             if (pid == Environment.ProcessId) return false; // a nossa própria janela
-            using var process = Process.GetProcessById((int)pid);
-            if (settings.ExcludedApps.Contains(process.ProcessName, StringComparer.OrdinalIgnoreCase)) return false;
+            if (settings.ModeOf(AppOf(window)) == AppMode.Ignore) return false;
 
             automation.GetFocusedElement(out var element);
             if (element is null) return false;
@@ -39,6 +38,18 @@ internal sealed class FocusGuard(Settings settings, IUIAutomation automation)
         {
             return false; // na dúvida, não lê
         }
+    }
+
+    /// <summary>O nome do processo dono da janela, sem .exe. Vazio se ela já fechou.</summary>
+    public static string AppOf(nint window)
+    {
+        try
+        {
+            Native.GetWindowThreadProcessId(window, out uint pid);
+            using var process = Process.GetProcessById((int)pid);
+            return process.ProcessName;
+        }
+        catch (Exception e) when (e is ArgumentException or InvalidOperationException or Win32Exception) { return ""; }
     }
 
     private static bool IsChromium(nint window) => Native.ClassName(window).StartsWith("Chrome_WidgetWin");

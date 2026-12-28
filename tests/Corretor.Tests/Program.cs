@@ -489,6 +489,29 @@ habits.Clear();
 Equal("esquecer hábitos", usual.ToString(), EditCost.Between("possivecl", "possível", habits).ToString());
 File.Delete(habitsPath);
 
+// Diário: palavras reescritas à mão
+var rewrites = new Rewrites();
+string Rewrite(long at, string text) => rewrites.Finish(new TypedWord(text, true, at)) is { } r ? $"{r.Typed}>{r.Left}" : "nada";
+Equal("palavra nova não é conserto", "nada", Rewrite(0, "sstema"));
+rewrites.Changed(new TypedWord("sstema", true, 0), "sistema");
+Equal("depois da troca, as posições acompanham", "nada", Rewrite(8, "novo"));
+Equal("trocou a nossa correção", "sstema>sistema", Rewrite(0, "sistemas"));
+Equal("a mesma palavra de novo não conta", "nada", Rewrite(0, "sistemas"));
+Equal("mudou de ideia não conta", "nada", Rewrite(0, "abacaxi"));
+Equal("só a maiúscula não conta", "nada", Rewrite(0, "Abacaxi"));
+rewrites.Changed(new TypedWord("Abacaxi", true, 0), "por exemplo");
+Equal("divisão em duas não conta", "nada", Rewrite(0, "abacaxis"));
+Equal("contexto do diário", "vou no [sistema] novo hoje", ErrorDiary.Around(["no", "vou"], "sistema", " novo, hoje mesmo".Replace(",", "")));
+Equal("contexto esconde números e endereços", "… é [meu] … …", ErrorDiary.Around(["é", "99123"], "meu", " fulano@x.com site.com ok"));
+string diaryPath = Path.Combine(Path.GetTempPath(), $"diario-{Guid.NewGuid()}.txt");
+var diary = new ErrorDiary(diaryPath);
+diary.Add(new(DiaryKind.Undone, "nao", "não", "nao", "a [nao] sei"));
+diary.Add(new(DiaryKind.Rewritten, "sstema", "sistema", "sistemas", "os [sistemas]"));
+Equal("diário volta do arquivo", "Rewritten Undone", string.Join(" ", new ErrorDiary(diaryPath).All.Select(e => e.Kind)));
+Equal("diário em texto", "nao  →  não, e você desfez   (a [nao] sei)", ErrorDiary.ToText([diary.All[1]]));
+diary.Remove(diary.All);
+Equal("apagar o diário apaga o arquivo", "False", File.Exists(diaryPath).ToString());
+
 // Uma opção só: corrige sozinho
 foreach (string sure in "porexemplo derepente comcerteza abordagm suficientimente".Split(' ')) Equal($"única opção: {sure}", "corrige", engine.FindMistake(sure) is { } m ? (m.IsSure ? "corrige" : "sugere " + string.Join(", ", m.Suggestions)) : "ignora");
 Equal("nome não vira duas palavras", "False", (engine.FindMistake("Jair", startsSentence: true)?.IsSure ?? false).ToString());

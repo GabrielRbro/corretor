@@ -5,7 +5,7 @@ using Shortcut = Corretor.Core.Shortcut; // o Windows Forms tem outro com o mesm
 namespace Corretor.App;
 
 /// <summary>Tudo que a janela precisa para mostrar e mudar o programa.</summary>
-internal sealed record AppContextData(Settings Settings, SpellEngine Engine, PersonalDictionary Personal, LearnedCorrections Learned, TypingHabits Habits, Shortcuts Shortcuts,
+internal sealed record AppContextData(Settings Settings, SpellEngine Engine, PersonalDictionary Personal, LearnedCorrections Learned, TypingHabits Habits, ErrorDiary Diary, Shortcuts Shortcuts,
     Corrector Corrector, Updater Updater);
 
 /// <summary>A janela de configurações. É criada ao abrir e descartada ao fechar; o corretor segue no ícone.</summary>
@@ -39,7 +39,8 @@ internal sealed class MainWindow : Form
             ("Atalhos de texto", ShowShortcuts),
             ("Meu dicionário", ShowDictionary),
             ("O que ele aprendeu", ShowLearned),
-            ("Apps ignorados", ShowApps),
+            ("Diário de erros", ShowDiary),
+            ("Regras por app", ShowApps),
             ("Atualizações", ShowUpdates),
         ];
         var side = new Panel { Dock = DockStyle.Left, Width = Px(200), BackColor = _theme.Side, Padding = new Padding(Px(12), Px(18), Px(12), Px(12)) };
@@ -140,7 +141,7 @@ internal sealed class MainWindow : Form
         [
             new(_theme, "Corretor ligado", "Desligue para ele parar de olhar o que você digita.",
                 new Toggle(_theme, !_app.Corrector.Paused, v => _app.Corrector.Paused = !v)),
-            new(_theme, "Quando encontrar um erro", "Sozinho, ele só mexe quando tem certeza; na dúvida, sugere. Backspace logo em seguida desfaz.",
+            new(_theme, "Quando encontrar um erro", "Sozinho, ele só mexe quando tem certeza; na dúvida, sugere. Backspace logo em seguida desfaz. Dá para mudar por app.",
                 new Choice(_theme, ["Só sugerir", "Corrigir sozinho"], s.AutoCorrect ? 1 : 0, i => { s.AutoCorrect = i == 1; s.Save(); })),
             new(_theme, "Espaço automático", "Depois de aceitar uma sugestão, põe o espaço se você já emendar a próxima palavra.",
                 Switch(s.SmartSpace, v => s.SmartSpace = v)),
@@ -319,24 +320,76 @@ internal sealed class MainWindow : Form
         Refresh();
     }
 
-    // ---------------------------------------------------------------- Apps ignorados
+    // ---------------------------------------------------------------- Diário de erros
+
+    private void ShowDiary()
+    {
+        var s = _app.Settings;
+        var list = new ItemList<DiaryEntry>(_theme, "Diário de erros", s.Diary ? "Nada anotado ainda." : "Desligado.", e => (e.Describe(), e.Context));
+        void Refresh() => list.Show(_app.Diary.All, "");
+
+        var copy = new FlatButton(_theme, "Copiar", () =>
+        {
+            var chosen = list.Selected.Count > 0 ? list.Selected : _app.Diary.All;
+            try { Clipboard.SetText(ErrorDiary.ToText(chosen)); }
+            catch (System.Runtime.InteropServices.ExternalException) { MessageBox.Show(this, "Outro programa está usando a área de transferência. Tente de novo.", "Corretor"); }
+        }, primary: true);
+        void Remove(IReadOnlyList<DiaryEntry> entries) { _app.Diary.Remove(entries); Refresh(); }
+        var remove = new FlatButton(_theme, "Apagar selecionados", () => Remove(list.Selected));
+        var all = new FlatButton(_theme, "Apagar tudo", () =>
+        {
+            if (MessageBox.Show(this, "Apagar o diário inteiro? Não dá para desfazer.", "Corretor",
+                    MessageBoxButtons.OKCancel, MessageBoxIcon.Warning) == DialogResult.OK) Remove(_app.Diary.All);
+        });
+        list.SelectionChanged += () =>
+        {
+            copy.Text = list.Selected.Count > 0 ? "Copiar selecionados" : "Copiar tudo";
+            (copy.Enabled, remove.Enabled, all.Enabled) = (_app.Diary.All.Count > 0, list.Selected.Count > 0, _app.Diary.All.Count > 0);
+        };
+        list.DeletePressed += () => Remove(list.Selected);
+
+        Stack("Diário de erros",
+            new SettingRow(_theme, "Anotar erros", "Correções que você desfez e palavras que você apagou e reescreveu, com até 5 palavras em volta. Fica só neste PC, em um arquivo comum: não ligue se outras pessoas usam a sua conta.",
+                new Toggle(_theme, s.Diary, v => { s.Diary = v; s.Save(); })),
+            list, Buttons(copy, remove, all));
+        Refresh();
+    }
+
+    // ---------------------------------------------------------------- Regras por app
 
     private void ShowApps()
     {
         var s = _app.Settings;
-        var list = new ItemList<string>(_theme, "Apps ignorados", "Nenhum app ignorado.", a => (a, ""));
+        var list = new ItemList<string>(_theme, "Regras por app", "Nenhuma regra ainda.", a => (a, Describe(a)));
         var field = new ComboBox
         {
-            AccessibleName = "App para ignorar", BackColor = _theme.Field, ForeColor = _theme.Text, FlatStyle = FlatStyle.Flat,
+            AccessibleName = "App", BackColor = _theme.Field, ForeColor = _theme.Text, FlatStyle = FlatStyle.Flat,
             Font = new Font("Segoe UI", 11), AutoCompleteMode = AutoCompleteMode.SuggestAppend, AutoCompleteSource = AutoCompleteSource.ListItems,
         };
         field.DropDown += (_, _) =>
         {
             field.Items.Clear();
-            field.Items.AddRange(OpenApps().Except(s.ExcludedApps, StringComparer.OrdinalIgnoreCase).ToArray<object>());
+            field.Items.AddRange(OpenApps().Except(s.AppsWithRules, StringComparer.OrdinalIgnoreCase).ToArray<object>());
         };
-        void Refresh() => list.Show(s.ExcludedApps.Order(StringComparer.OrdinalIgnoreCase).ToList(), "");
-        void Change(IEnumerable<string> apps) { s.ExcludedApps = [.. apps]; s.Save(); Refresh(); }
+        var editor = new Panel { Dock = DockStyle.Bottom, Height = Px(150), Padding = new Padding(0, Px(10), 0, 0), BackColor = _theme.Back }; // embaixo, para a lista não pular
+        bool filling = false;
+
+        string Describe(string app)
+        {
+            string mode = s.ModeOf(app) switch
+            {
+                AppMode.Ignore => "ignora", AppMode.Suggest => "só sugere", AppMode.Correct => "corrige sozinho", _ => "como na página Geral",
+            };
+            return s.CorrectsBeforeEnter(app) ? $"{mode}, também antes do Enter" : mode;
+        }
+        IReadOnlyList<string> Chosen() => list.Selected.Where(a => s.AppsWithRules.Contains(a)).ToList();
+        void Refresh() => list.Show(s.AppsWithRules.Order(StringComparer.OrdinalIgnoreCase).ToList(), "");
+        void Set(IReadOnlyList<string> apps, Func<string, AppMode> mode, Func<string, bool> enter)
+        {
+            foreach (string app in apps) s.SetRule(app, mode(app), enter(app));
+            s.Save();
+            list.Invalidate(true); // mantém a seleção
+        }
 
         void Add()
         {
@@ -344,15 +397,48 @@ internal sealed class MainWindow : Form
             if (name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) name = name[..^4];
             if (name.Length == 0) return;
             field.Text = "";
-            if (!s.ExcludedApps.Contains(name, StringComparer.OrdinalIgnoreCase)) Change(s.ExcludedApps.Append(name));
+            if (!s.AppsWithRules.Contains(name, StringComparer.OrdinalIgnoreCase)) { s.SetRule(name, AppMode.Suggest, false); s.Save(); }
+            Refresh();
+            list.Select(name);
         }
-        void Remove() => Change(s.ExcludedApps.Except(list.Selected).ToList());
+        void Remove()
+        {
+            var apps = Chosen();
+            Set(apps, _ => AppMode.Default, _ => false);
+            Refresh();
+        }
 
-        var remove = new FlatButton(_theme, "Remover selecionados", Remove);
-        list.SelectionChanged += () => remove.Enabled = list.Selected.Any(s.ExcludedApps.Contains);
+        void Fit()
+        {
+            int height = editor.Controls.Cast<Control>().Sum(c => c.Height) + editor.Padding.Vertical;
+            if (editor.Controls.Count > 0 && editor.Height != height) editor.Height = height;
+        }
+        // Os controles mudam o que estiver marcado na lista
+        void ShowEditor()
+        {
+            filling = true;
+            while (editor.Controls.Count > 0) editor.Controls[0].Dispose();
+            var apps = Chosen();
+            if (apps.Count > 0)
+            {
+                AppMode[] modes = [AppMode.Default, AppMode.Suggest, AppMode.Correct, AppMode.Ignore];
+                var mode = new Choice(_theme, ["Padrão", "Só sugerir", "Corrigir sozinho", "Ignorar"], Array.IndexOf(modes, s.ModeOf(apps[0])),
+                    i => { if (!filling) Set(Chosen(), _ => modes[i], s.HasEnterRule); });
+                var enter = new Toggle(_theme, s.HasEnterRule(apps[0]), v => { if (!filling) Set(Chosen(), s.ModeOf, _ => v); });
+                editor.Controls.Add(new SettingRow(_theme, "Corrigir antes do Enter", "Para apps de conversa. Vale quando ele corrige sozinho, e só mexe no que não deixa dúvida: depois de enviar, não dá para desfazer.", enter));
+                editor.Controls.Add(new SettingRow(_theme, apps.Count == 1 ? apps[0] : $"{apps.Count} apps", "", mode));
+            }
+            editor.Visible = apps.Count > 0;
+            Fit();
+            filling = false;
+        }
+
+        var remove = new FlatButton(_theme, "Remover regra", Remove);
+        list.SelectionChanged += () => { remove.Enabled = Chosen().Count > 0; ShowEditor(); };
+        editor.Layout += (_, _) => Fit();
         list.DeletePressed += Remove;
-        Stack("Apps ignorados", Note("Nesses programas ele não lê nada. Abra a lista para escolher entre os que estão abertos agora, ou digite o nome."),
-            FieldWithButton(field, new FlatButton(_theme, "Ignorar", Add, primary: true)), list, Buttons(remove));
+        Stack("Regras por app", Note("Escolha um app da lista para mudar como ele se comporta ali. Para incluir outro, abra a lista dos que estão abertos agora ou digite o nome."),
+            FieldWithButton(field, new FlatButton(_theme, "Adicionar", Add, primary: true)), list, Buttons(remove), editor);
         Refresh();
     }
 
