@@ -60,6 +60,14 @@ internal static class Program
             Check("desfazer a concordância", "Vi do jogos ok ", () => { Type("vi do jogos ", 60); Thread.Sleep(500); Press(Keys.Back); Type("ok ", 60); });
             Check("retroativa rápida", "Ele diz que às vezes dá pra ir, a casa está pegando fogo ", () => Type("ele diz que as vezes da pra ir, a casa esta pegando fogo ", 25));
             Check("retroativa com Shift+Enter", "Só às 8 horas\r\nOk", () => { Type("so as 8 horas", 50); Press(Keys.Enter, Keys.ShiftKey); Type("ok", 50); });
+            foreach (int delay in new[] { 90, 40, 25 })
+                Check($"letra roubada, {delay} ms", "Como por exemplo agora eu vou para ele ", () => Type("como pore xemplo agor aeu vou par aele ", delay));
+            Check("caractere intruso", "Eles acham, os jogos. Tudo acabou ", () => Type("eles acham,os jogos. tudo aca,bou ", 50));
+            Check("vírgula sem espaço depois", "Sim, mas não ", () => Type("sim,mas nao ", 50));
+            Check("desfazer a divisão", "Como pore xemplo ok ", () => { Type("como pore xemplo ", 60); Thread.Sleep(500); Press(Keys.Back); Type("ok ", 60); });
+            Check("palavras parecidas", "Isso é bom, preciso de mais tempo ", () => Type("isso e bom, preciso de mas tempo ", 50));
+            Check("endereços não mudam", "Veja uol.com e foto.jpg ", () => Type("veja uol.com e foto.jpg ", 50));
+            Check("letra roubada com Shift+Enter", "Por exemplo\r\nOk", () => { Type("pore xemplo", 50); Press(Keys.Enter, Keys.ShiftKey); Type("ok", 50); });
             Check("desfazer uma vez não ensina", "A nao sei. Não, não ", () => { Type("a nao ", 60); Thread.Sleep(500); Press(Keys.Back); Type("sei. nao, nao ", 60); });
             for (int i = 1; i <= 5; i++) // a letra colada no Backspace é o caso difícil: repete
                 Check($"desfazer e emendar a próxima letra ({i})", "A nao sei", () => { Type("a nao ", 60); Thread.Sleep(400 + i * 7); Press(Keys.Back); Type("sei", 15); });
@@ -102,6 +110,7 @@ internal static class Program
             Check("Shift+Enter sem o modo automático", "eu nao\r\nsei", () => { Type("eu nao", 60); Press(Keys.Enter, Keys.ShiftKey); Type("sei", 60); });
             Check("concordância sugerida", "vi dos jogos novos", () => { Type("vi do jogos ", 60); Thread.Sleep(900); Press(Keys.Tab); Thread.Sleep(300); Type("novos", 60); });
             Check("adjetivo sugerido", "ela está cansada", () => { Type("ela está ".Replace("está", "esta"), 60); Thread.Sleep(900); Press(Keys.Tab); Thread.Sleep(300); Type("cansado ", 60); Thread.Sleep(900); Press(Keys.Tab); });
+            Check("letra roubada sugerida", "como por exemplo ok", () => { Type("como pore xemplo ", 60); Thread.Sleep(900); Press(Keys.Tab); Thread.Sleep(300); Type("ok", 60); });
             Check("retroativa sugerida", "vou às 12:00 sim", () => { Type("vou as 12:00", 60); Thread.Sleep(900); Press(Keys.Tab); Thread.Sleep(300); Type(" sim", 60); });
             Check("Tab aceita, com espaço automático", "eu você falei", () => { Type("eu voce ", 60); Thread.Sleep(900); Press(Keys.Tab); Thread.Sleep(300); Type("falei", 60); });
             Check("vírgula sem espaço", "eu você, sim", () => { Type("eu voce ", 60); Thread.Sleep(900); Press(Keys.Tab); Thread.Sleep(300); Type(", sim", 60); });

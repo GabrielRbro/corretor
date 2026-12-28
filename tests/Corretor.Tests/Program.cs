@@ -388,6 +388,62 @@ foreach (string line in """
     var found = engine.FindMistake(p[0][at..], WordExtractor.Previous(p[0], at, 3));
     Equal($"concordância: {p[0]}", p[1], found is null ? "nada" : found.Suggestions[0] + (found.IsSure ? "!" : "?"));
 }
+// Divisão errada entre as palavras e caracteres intrusos
+foreach (string line in """
+    como pore xemplo:por exemplo!
+    isso pore nquanto:por enquanto!
+    agor aeu:agora eu!
+    par aele:para ele!
+    eu e uachei:eu achei!
+    muit obom:muito bom!
+    vocêc ozinhou:você cozinhou!
+    exem plo:exemplo!
+    vo cê:você!
+    nós acham,os:achamos, acham, os!
+    eles acham,os jogos:acham, os, achamos!
+    sim,mas:sim, mas!
+    aca,bou:acabou!
+    v0cê:você!
+    por exemplo:nada
+    a casa:nada
+    uol.com:nada
+    fim.agora:nada
+    foto.jpg:nada
+    a/b,c:nada
+    SO,MA:nada
+    o Zanoni foi:nada
+    """.Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
+{
+    int at = line.IndexOf(':');
+    var fix = engine.FixSpacing(line[..at]);
+    Equal($"divisão: {line[..at]}", line[(at + 1)..], fix is null ? "nada" : string.Join(", ", fix.Rights) + (fix.IsSure ? "!" : "?"));
+}
+// Palavras certas no lugar errado
+foreach (string line in """
+    ele esta aqui:está
+    isso e bom:é
+    preciso de mas tempo:mais
+    é mas bonito:mais
+    ele foi, mais não:mas
+    moro no pais inteiro:país
+    bonito mas caro:nada
+    isso e aquilo:nada
+    isso e muito bom:nada
+    dois pais presentes:nada
+    não quero mais nada:nada
+    pai e mãe:nada
+    esta casa:nada
+    quero mais café:nada
+    gosto mas não:nada
+    """.Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
+{
+    int at = line.IndexOf(':');
+    Equal($"parecidas: {line[..at]}", line[(at + 1)..], engine.InHindsight(line[..at], closed: true)?.Rights[0] ?? "nada");
+}
+// Uma opção só: corrige sozinho
+foreach (string sure in "porexemplo derepente comcerteza abordagm suficientimente".Split(' ')) Equal($"única opção: {sure}", "corrige", engine.FindMistake(sure) is { } m ? (m.IsSure ? "corrige" : "sugere " + string.Join(", ", m.Suggestions)) : "ignora");
+Equal("nome não vira duas palavras", "False", (engine.FindMistake("Jair", startsSentence: true)?.IsSure ?? false).ToString());
+
 for (int i = 0; i < 6; i++) engine.Refuse("do jogos");
 Equal("recusar vale só para o par", "nada dos", $"{engine.InHindsight("do jogos", true)?.Rights[0] ?? "nada"} {engine.InHindsight("do amigos", true)?.Rights[0] ?? "nada"}");
 engine.ForgetRefusals("do jogos");

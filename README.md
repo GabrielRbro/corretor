@@ -88,8 +88,11 @@ recebe atualizações.
 7. `SpellEngine`: verifica no seu dicionário, no português e no inglês. Para ordenar as sugestões, soma:
    - o tipo de erro (`EditCost`): acento esquecido custa pouco, tecla vizinha um pouco mais, letra nada a ver muito;
    - quão rara é a palavra (`FrequencyList`);
+   - se faz sentido depois das palavras anteriores (`Grammar`, um modelo estatístico da frase, treinado em textos corrigidos);
    - se combina em gênero, número e uso com até 3 palavras anteriores da frase (`PortugueseContext`);
    - o que você já escolheu antes para o mesmo erro (`LearnedCorrections`).
+   Antes disso, `Rewriter` procura erros na divisão das palavras: "pore xemplo", "exem plo", "acham,os". E, quando a
+   palavra seguinte fecha, palavras certas no lugar errado: "preciso de mas tempo", "isso e bom". Quem escolhe é a `Grammar`.
 8. `CaretLocator`: descobre onde está o cursor na tela, e `SuggestionPopup` abre ali.
 9. Você escolhe: `TypingBuffer` calcula o que apagar e escrever, e `TextInjector` "digita" a correção.
 
@@ -103,6 +106,10 @@ e é coberto pelos testes. O resto fica em `Corretor.App`.
 - O contexto só funciona em português e com regras escolhidas. Para trás: "ele esta", "os menino", "ela está cansado".
   Para a frente: "as 12:00", "as vezes eu" (`Hindsight`), "do jogos", "uma problema" (`PortugueseContext.Agree`).
   O adjetivo é sempre só sugerido, porque "os setores público e privado" está certo.
+- Letra roubada, espaço a mais e caractere intruso são consertados em pares de palavras vizinhas, no máximo.
+  Ponto colado em minúscula ("fim.agora") não é separado, porque pode ser um endereço.
+- Palavras parecidas (mas/mais, e/é, esta/está...) saem de uma lista em `Rewriter`, e só com diferença grande.
+  Muitas trocas passam em branco de propósito, para ele quase nunca mexer no que está certo.
 - Reencostar em uma palavra depende de o app informar o texto em volta do cursor.
 - Palavra fechada com Enter ou Tab não é corrigida: o texto já foi enviado ou o campo mudou. Com Shift+Enter é,
   no modo automático.
@@ -128,3 +135,4 @@ e é coberto pelos testes. O resto fica em `Corretor.App`.
 - `pares_pt.txt` e `nomes.txt`: extraídos dos corpora Universal Dependencies Bosque, GSD e PetroGold
   (CC BY-SA 4.0) e Porttinari (CC BY 4.0). Distribuído sob CC BY-SA 4.0.
   Todos são gerados por `ferramentas/gerar_contexto.py`.
+- `gramatica.txt`: estatísticas dos mesmos corpora, geradas por `ferramentas/gerar_gramatica.py`. CC BY-SA 4.0.

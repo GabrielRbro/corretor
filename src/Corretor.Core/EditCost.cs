@@ -78,11 +78,29 @@ public static class EditCost
             .ToDictionary(k => k.c, k => k.Item2);
     }
 
+    // Pontuação e números do ABNT2, na mesma grade das letras
+    private static readonly Dictionary<char, (double X, double Y)> OtherKeys = new()
+    {
+        [','] = (7.75, 2), ['.'] = (8.75, 2), [';'] = (9.75, 2), ['ç'] = (9.25, 1), ['~'] = (10.25, 1), ['^'] = (10.25, 1),
+        [']'] = (11.25, 1), ['´'] = (10, 0), ['`'] = (10, 0), ['['] = (11, 0),
+        ['1'] = (-0.5, -1), ['2'] = (0.5, -1), ['3'] = (1.5, -1), ['4'] = (2.5, -1), ['5'] = (3.5, -1),
+        ['6'] = (4.5, -1), ['7'] = (5.5, -1), ['8'] = (6.5, -1), ['9'] = (7.5, -1), ['0'] = (8.5, -1),
+    };
+
+    /// <summary>As letras em volta de uma tecla que não é letra: as que alguém queria quando ela saiu.</summary>
+    public static IEnumerable<char> LettersNear(char key) =>
+        OtherKeys.TryGetValue(key, out var p) ? Keys.Where(k => IsClose(k.Value, p)).Select(k => k.Key) : [];
+
+    public static bool IsNear(char key, char letter) =>
+        OtherKeys.TryGetValue(key, out var p) && Keys.TryGetValue(RemoveAccents(letter.ToString())[0], out var q) && IsClose(p, q);
+
+    private static bool IsClose((double X, double Y) p, (double X, double Y) q) =>
+        (p.X - q.X) * (p.X - q.X) + (p.Y - q.Y) * (p.Y - q.Y) < 1.6;
+
     private static bool AreNeighbors(char a, char b)
     {
         if (a == b || !Keys.TryGetValue(a, out var p) || !Keys.TryGetValue(b, out var q)) return false;
-        double dx = p.X - q.X, dy = p.Y - q.Y;
-        return dx * dx + dy * dy < 1.6;
+        return IsClose(p, q);
     }
 
     /// <summary>Sem acentos, com o mesmo número de letras.</summary>

@@ -23,6 +23,8 @@ internal sealed class Corrector(Settings settings, SpellEngine engine, PersonalD
     private (TypedWord Word, string Original, bool IsShortcut, string Key)? _undo;
     // Desfeita, mas ainda não sabemos se foi recusa ou só um Backspace: depende do que você fizer em seguida
     private (TypedWord Word, string Key)? _undone;
+    // A última correção automática e o que estava escrito: "pore" pode ter virado "por" antes de chegar o "xemplo"
+    private (TypedWord Word, string Original)? _lastAutomatic;
     private long _capitalized = -1; // onde pusemos a última maiúscula de começo de frase
     private long _lastKey = Environment.TickCount64;
 
@@ -82,8 +84,12 @@ internal sealed class Corrector(Settings settings, SpellEngine engine, PersonalD
                     // Uma palavra ainda sem correção certa fica como está: a sugestão não teria onde aparecer
                     if (line.Window == _window && !_skipping && !Paused && !ExpandShortcut(_buffer.CurrentTrigger) && line.CanCorrect)
                     {
-                        Evaluate(_buffer.Flush(), returning: false, canSuggest: false);
-                        LookBehind(ended: false, closed: true, canSuggest: false);
+                        var last = _buffer.Flush();
+                        if (last.Count == 0 || !FixSpacing(ended: false, canSuggest: false))
+                        {
+                            Evaluate(last, returning: false, canSuggest: false);
+                            LookBehind(ended: false, closed: true, canSuggest: false);
+                        }
                     }
                     _hook.Release();
                     break;
@@ -149,6 +155,8 @@ internal sealed class Corrector(Settings settings, SpellEngine engine, PersonalD
         if (_buffer.CurrentTrigger is { } typing) OfferShortcuts(typing);
         else
         {
+            bool closing = words.Count > 0 && key.Kind == KeyKind.Char && TypingBuffer.Ends(key.Char);
+            if (closing && FixSpacing(ended: true, canSuggest: true)) return;
             Evaluate(words, returning, canSuggest: true);
             if (key.Kind == KeyKind.Char)
             {
@@ -156,6 +164,35 @@ internal sealed class Corrector(Settings settings, SpellEngine engine, PersonalD
                 LookBehind(ended, closed: ended && key.Char != ':', canSuggest: true);
             }
         }
+    }
+
+    /// <summary>"pore xemplo" e "acham,os". Vem antes de olhar a palavra sozinha: "xemplo" viraria "exemplo" e sobraria o "pore".</summary>
+    private bool FixSpacing(bool ended, bool canSuggest)
+    {
+        var (text, start) = _buffer.Behind(ended);
+        Hindsight.Fix? fix = null;
+        string typed = "";
+        // Primeiro com o que você digitou de verdade, antes da correção automática da palavra anterior
+        if (_lastAutomatic is { } last && _buffer.Contains(last.Word) && last.Word.Position - start is >= 0 and var at
+            && at + last.Word.Text.Length <= text.Length)
+        {
+            int i = (int)at, length = last.Word.Text.Length;
+            string raw = text[..i] + last.Original + text[(i + length)..];
+            if (engine.FixSpacing(raw) is { } found && found.Index <= i && found.Index + found.Word.Length >= i + last.Original.Length)
+                (fix, typed) = (found, text.Substring(found.Index, found.Word.Length - last.Original.Length + length));
+        }
+        if (fix is null && engine.FixSpacing(text) is { } direct) (fix, typed) = (direct, direct.Word);
+        if (fix is null) return false;
+
+        var word = new TypedWord(typed, true, start + fix.Index);
+        if (word == _justCorrected || typed == fix.Rights[0]) return false;
+        if (settings.AutoCorrect && fix.IsSure)
+            Apply(new WorkItem.Apply(word, fix.Rights[0], Automatic: true, RefusalKey: fix.Key, Original: fix.Word));
+        // Se já veio mais uma palavra depois, a sugestão apareceu na hora dela
+        else if (canSuggest && fix.Index + typed.Length == text.Length && !TypedMore())
+            Show(word, fix.Rights, touched: false, behind: fix);
+        else return false;
+        return true;
     }
 
     /// <summary>"até as 12:00": a hora mostra que o "as" lá atrás era "às".</summary>
@@ -322,7 +359,7 @@ internal sealed class Corrector(Settings settings, SpellEngine engine, PersonalD
 
     private void Apply(WorkItem.Apply item)
     {
-        var (word, replacement, automatic, isShortcut, keepSpace, refusalKey) = item;
+        var (word, replacement, automatic, isShortcut, keepSpace, refusalKey, original) = item;
         keepSpace |= automatic;
         if (Native.GetForegroundWindow() != _window || _buffer.Plan(word, replacement, keepSpace) is not { } edit) return;
 
@@ -338,7 +375,11 @@ internal sealed class Corrector(Settings settings, SpellEngine engine, PersonalD
         _buffer.Commit(word, replacement, keepSpace);
         var corrected = word with { Text = replacement };
         _justCorrected = corrected;
-        if (automatic) _undo = (corrected, word.Text, isShortcut, refusalKey ?? word.Text);
+        if (automatic)
+        {
+            _undo = (corrected, original ?? word.Text, isShortcut, refusalKey ?? word.Text);
+            _lastAutomatic = isShortcut ? null : (corrected, original ?? word.Text);
+        }
         else if (refusalKey is not null) engine.Keep(refusalKey);
         else if (!isShortcut) engine.Learn(word.Text, replacement);
     }
@@ -363,6 +404,7 @@ internal sealed class Corrector(Settings settings, SpellEngine engine, PersonalD
         _justCorrected = original;
         if (!item.ByUser) return;
 
+        _lastAutomatic = null;
         _undone = (original, item.RefusalKey ?? item.Original);
         // Se era isso mesmo que você queria escrever, é a hora de ensinar
         if (_buffer.IsLast(original)) Show(original, [item.Word.Text], touched: false);

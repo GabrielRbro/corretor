@@ -13,8 +13,9 @@ internal abstract record WorkItem
     public sealed record Accept(int PopupId, int Index) : WorkItem;
     /// <param name="Automatic">Correção sem perguntar: mantém o espaço e pode ser desfeita com Backspace.</param>
     /// <param name="RefusalKey">Com que nome guardar uma recusa; null para usar a própria palavra.</param>
+    /// <param name="Original">O que você digitou, se uma correção anterior já tinha mudado; é para lá que o desfazer volta.</param>
     /// <param name="IsShortcut">Um atalho de texto, não uma correção: não há o que aprender com ele.</param>
-    public sealed record Apply(TypedWord Word, string Replacement, bool Automatic, bool IsShortcut = false, bool KeepSpace = false, string? RefusalKey = null) : WorkItem;
+    public sealed record Apply(TypedWord Word, string Replacement, bool Automatic, bool IsShortcut = false, bool KeepSpace = false, string? RefusalKey = null, string? Original = null) : WorkItem;
     /// <summary>Pôr maiúscula na letra que está nesta posição do que foi digitado.</summary>
     public sealed record Capitalize(long Position) : WorkItem;
     /// <summary>Backspace logo depois de uma correção automática.</summary>
