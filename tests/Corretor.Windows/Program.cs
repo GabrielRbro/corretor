@@ -62,10 +62,10 @@ internal static class Program
             Check("retroativa com Shift+Enter", "Só às 8 horas\r\nOk", () => { Type("so as 8 horas", 50); Press(Keys.Enter, Keys.ShiftKey); Type("ok", 50); });
             foreach (int delay in new[] { 90, 40, 25 })
                 Check($"letra roubada, {delay} ms", "Como por exemplo agora eu vou para ele ", () => Type("como pore xemplo agor aeu vou par aele ", delay));
-            Check("dois erros na mesma palavra", "É bem possível e a informação ", () => Type("e bem possivecl e a informacaop ", 50));
+            Check("dois erros na mesma palavra", "Tudo bem possível e a informação ", () => Type("tudo bem possivecl e a informacaop ", 50));
             foreach (int delay in new[] { 90, 25 })
-                Check($"a palavra seguinte desempata, {delay} ms", "Vi o horário de hoje, eu amanhã vou ", () => Type("vi o horaio de hoje, eu amanhca vou ", delay));
-            Check("desempate com erro na seguinte", "É o horário também ", () => Type("e o horaio tambem ", 50));
+                Check($"a palavra seguinte desempata, {delay} ms", "Vi o horário de hoje. Eu amanhã vou ", () => Type("vi o horaio de hoje. eu amanhca vou ", delay));
+            Check("desempate com erro na seguinte", "Vi o horário também ", () => Type("vi o horaio tambem ", 50));
             Check("caractere intruso", "Eles acham, os jogos. Tudo acabou ", () => Type("eles acham,os jogos. tudo aca,bou ", 50));
             Check("vírgula sem espaço depois", "Sim, mas não ", () => Type("sim,mas nao ", 50));
             Check("desfazer a divisão", "Como pore xemplo ok ", () => { Type("como pore xemplo ", 60); Thread.Sleep(500); Press(Keys.Back); Type("ok ", 60); });
