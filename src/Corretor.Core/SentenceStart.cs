@@ -62,4 +62,19 @@ public static class SentenceStart
     }
 
     private static bool IsNewLine(char c) => c is '\n' or '\r' or '\u2028' or '\u2029';
+
+    /// <summary>
+    /// Onde começa, no texto do app, a palavra cuja primeira letra você acabou de digitar. O app pode demorar a responder:
+    /// o texto pode ainda não ter essa letra, ou já ter mais uma ou duas palavras.
+    /// </summary>
+    /// <param name="before">O texto do app até o cursor.</param>
+    /// <param name="typed">A letra e tudo que você digitou depois dela, até agora.</param>
+    public static int WordTyped(string before, string typed)
+    {
+        int arrived = Math.Min(typed.Length, before.Length);
+        while (arrived > 0 && !before.EndsWith(typed[..arrived], StringComparison.OrdinalIgnoreCase)) arrived--;
+        int i = before.Length - arrived;
+        while (i > 0 && char.IsLetter(before[i - 1])) i--;
+        return i;
+    }
 }

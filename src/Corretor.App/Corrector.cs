@@ -365,9 +365,9 @@ internal sealed class Corrector(Settings settings, SpellEngine engine, PersonalD
         if (_reader.Read(_window) is not { MultiLine: true } at) return StartKind.None;
         // Navegadores põem marcas invisíveis em campos vazios
         string before = at.Text[..at.Caret].Replace("\uFEFF", "").Replace("\u200B", "").Replace("\uFFFC", "");
-        // A letra que você acabou de digitar pode ou não já estar no texto
-        int i = before.Length;
-        while (i > 0 && char.IsLetter(before[i - 1])) i--;
+        string typed = _buffer.Behind(ended: false).Text;
+        typed = typed[^_buffer.CurrentLength..] + string.Concat(_queue.OfType<WorkItem.Key>().TakeWhile(k => k.Input.Kind == KeyKind.Char).Select(k => k.Input.Char));
+        int i = SentenceStart.WordTyped(before, typed);
         if (i == 0 || !char.IsLetterOrDigit(before[i - 1])) _buffer.ConfirmStart();
         var start = SentenceStart.At(before, i);
         return start == StartKind.Unknown ? StartKind.Line : start; // nada antes: é o começo do texto

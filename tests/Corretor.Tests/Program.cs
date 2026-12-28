@@ -489,6 +489,10 @@ habits.Clear();
 Equal("esquecer hábitos", usual.ToString(), EditCost.Between("possivecl", "possível", habits).ToString());
 File.Delete(habitsPath);
 
+// O app demorou a responder: a primeira palavra continua sendo a primeira
+foreach (var (before, typed, at) in new[] { ("e", "e", 0), ("", "e", 0), ("eu fal", "eu fal", 0), ("eu fa", "eu falei", 0), ("oi. eu f", "eu f", 4), ("oi. ", "eu f", 4), ("ola e", "e", 4), ("ola eu", "eu", 4), ("abc", "c", 0) })
+    Equal($"começo da palavra em [{before}] + [{typed}]", at.ToString(), SentenceStart.WordTyped(before, typed).ToString());
+
 // Diário: palavras reescritas à mão
 var rewrites = new Rewrites();
 string Rewrite(long at, string text) => rewrites.Finish(new TypedWord(text, true, at)) is { } r ? $"{r.Typed}>{r.Left}" : "nada";
