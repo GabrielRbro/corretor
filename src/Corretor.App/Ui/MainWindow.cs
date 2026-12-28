@@ -5,7 +5,7 @@ using Shortcut = Corretor.Core.Shortcut; // o Windows Forms tem outro com o mesm
 namespace Corretor.App;
 
 /// <summary>Tudo que a janela precisa para mostrar e mudar o programa.</summary>
-internal sealed record AppContextData(Settings Settings, SpellEngine Engine, PersonalDictionary Personal, LearnedCorrections Learned, Shortcuts Shortcuts,
+internal sealed record AppContextData(Settings Settings, SpellEngine Engine, PersonalDictionary Personal, LearnedCorrections Learned, TypingHabits Habits, Shortcuts Shortcuts,
     Corrector Corrector, Updater Updater);
 
 /// <summary>A janela de configurações. É criada ao abrir e descartada ao fechar; o corretor segue no ícone.</summary>
@@ -280,25 +280,42 @@ internal sealed class MainWindow : Form
                     _ => $"desfeita {p.Count} de {_app.Engine.RefusalsOf(p.Wrong).ToSuggest} vezes",
                 })
                 : ($"{p.Wrong}  →  {p.Right}", p.Count == 1 ? "1 vez" : $"{p.Count} vezes"));
+        var habits = Note("");
         var field = Field("Buscar");
         field.TextChanged += (_, _) => Refresh();
-        void Refresh() => list.Show(_app.Learned.All, field.Text);
+        void Refresh()
+        {
+            list.Show(_app.Learned.All, field.Text);
+            var strongest = _app.Habits.Strongest;
+            habits.Text = strongest.Count == 0
+                ? "Seu jeito de errar: ainda não dá para saber. Ele conta só que letras sobram, faltam ou saem trocadas."
+                : $"Seu jeito de errar: {string.Join(", ", strongest.Take(5).Select(h => Describe(h.Error)))}. Erros assim pesam menos na hora de corrigir.";
+        }
+        static string Describe(TypingError e) => e.Kind switch
+        {
+            ErrorKind.Extra => $"\"{e.Typed}\" a mais",
+            ErrorKind.Missing => $"falta \"{e.Wanted}\"",
+            ErrorKind.Replaced => $"\"{e.Typed}\" no lugar de \"{e.Wanted}\"",
+            _ => $"\"{e.Typed}{e.Wanted}\" fora de ordem",
+        };
         void Forget(IReadOnlyList<LearnedCorrections.Pair> pairs) { _app.Learned.Remove(pairs); Refresh(); }
 
         var forget = new FlatButton(_theme, "Esquecer selecionadas", () => Forget(list.Selected));
         var all = new FlatButton(_theme, "Esquecer tudo", () =>
         {
             if (MessageBox.Show(this, "Apagar tudo o que ele aprendeu com as suas correções? Não dá para desfazer.", "Corretor",
-                    MessageBoxButtons.OKCancel, MessageBoxIcon.Warning) == DialogResult.OK) Forget(_app.Learned.All);
+                    MessageBoxButtons.OKCancel, MessageBoxIcon.Warning) != DialogResult.OK) return;
+            _app.Habits.Clear();
+            Forget(_app.Learned.All);
         });
-        list.SelectionChanged += () => (forget.Enabled, all.Enabled) = (list.Selected.Count > 0, _app.Learned.All.Count > 0);
+        list.SelectionChanged += () => (forget.Enabled, all.Enabled) = (list.Selected.Count > 0, _app.Learned.All.Count > 0 || _app.Habits.Strongest.Count > 0);
         list.DeletePressed += () => Forget(list.Selected);
 
         var search = new Panel { Dock = DockStyle.Top, Height = Px(46), BackColor = _theme.Back };
         field.Dock = DockStyle.Top;
         search.Controls.Add(field);
         Stack("O que ele aprendeu", Note("Ele guarda só o par errado e certo, nunca as frases. Se você desfizer a mesma correção várias vezes, ele passa a só sugerir e depois para de apontar."),
-            search, list, Buttons(forget, all));
+            habits, search, list, Buttons(forget, all));
         Refresh();
     }
 

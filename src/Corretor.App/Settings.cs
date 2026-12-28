@@ -12,6 +12,7 @@ internal sealed class Settings
     public static string FilePath { get; } = Path.Combine(Folder, "config.json");
     public static string DictionaryPath { get; } = Path.Combine(Folder, "dicionario.txt");
     public static string LearnedPath { get; } = Path.Combine(Folder, "aprendizado.txt");
+    public static string HabitsPath { get; } = Path.Combine(Folder, "habitos.txt");
     public static string ShortcutsPath { get; } = Path.Combine(Folder, "atalhos.json");
 
     private static readonly JsonSerializerOptions Json = new()

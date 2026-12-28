@@ -25,6 +25,8 @@ internal sealed class Corrector(Settings settings, SpellEngine engine, PersonalD
     private (TypedWord Word, string Key)? _undone;
     // A última correção automática e o que estava escrito: "pore" pode ter virado "por" antes de chegar o "xemplo"
     private (TypedWord Word, string Original)? _lastAutomatic;
+    // Errada, mas com mais de uma correção possível: a próxima palavra pode desempatar
+    private (TypedWord Word, IReadOnlyList<string> Previous)? _doubt;
     private long _capitalized = -1; // onde pusemos a última maiúscula de começo de frase
     private long _lastKey = Environment.TickCount64;
 
@@ -87,6 +89,7 @@ internal sealed class Corrector(Settings settings, SpellEngine engine, PersonalD
                         var last = _buffer.Flush();
                         if (last.Count == 0 || !FixSpacing(ended: false, canSuggest: false))
                         {
+                            last = SettleDoubt(last);
                             Evaluate(last, returning: false, canSuggest: false);
                             LookBehind(ended: false, closed: true, canSuggest: false);
                         }
@@ -99,7 +102,10 @@ internal sealed class Corrector(Settings settings, SpellEngine engine, PersonalD
                     _undone = null;
                     HidePopup();
                     break;
-                case WorkItem.Dismiss: HidePopup(); break;
+                case WorkItem.Dismiss dismiss:
+                    if (dismiss.ByUser) _doubt = null; // Esc: é para deixar como está
+                    HidePopup();
+                    break;
             }
         }
     }
@@ -157,6 +163,8 @@ internal sealed class Corrector(Settings settings, SpellEngine engine, PersonalD
         {
             bool closing = words.Count > 0 && key.Kind == KeyKind.Char && TypingBuffer.Ends(key.Char);
             if (closing && FixSpacing(ended: true, canSuggest: true)) return;
+            if (closing) words = SettleDoubt(words);
+            if (returning) _doubt = null;
             Evaluate(words, returning, canSuggest: true);
             if (key.Kind == KeyKind.Char)
             {
@@ -193,6 +201,26 @@ internal sealed class Corrector(Settings settings, SpellEngine engine, PersonalD
             Show(word, fix.Rights, touched: false, behind: fix);
         else return false;
         return true;
+    }
+
+    /// <summary>"amanhca eu": sozinha, podia ser "amanhã" ou "amanheça"; com a palavra seguinte, dá para saber.</summary>
+    /// <returns>As mesmas palavras, na posição em que ficaram.</returns>
+    private IReadOnlyList<TypedWord> SettleDoubt(IReadOnlyList<TypedWord> words)
+    {
+        if (_doubt is not { } doubt || words.Count == 0) return words;
+        _doubt = null;
+        var (word, previous) = doubt;
+        var next = words[0];
+        // Só se vier logo depois, na mesma frase
+        long end = word.Position + word.Text.Length;
+        if (!settings.AutoCorrect || !_buffer.Contains(word) || word == _justCorrected || next.Position != end + 1 || _buffer.From(word)[word.Text.Length] != ' '
+            || engine.Reconsider(word.Text, previous, next.Text) is not { } right) return words;
+        if (settings.CapitalizeNames) right = engine.NameCase(right) ?? right;
+
+        Apply(new WorkItem.Apply(word, right, Automatic: true));
+        if (_buffer.Contains(next) || right.Length == word.Text.Length) return words;
+        int moved = right.Length - word.Text.Length;
+        return words.Select(w => w with { Position = w.Position + moved }).ToList();
     }
 
     /// <summary>"até as 12:00": a hora mostra que o "as" lá atrás era "às".</summary>
@@ -258,8 +286,12 @@ internal sealed class Corrector(Settings settings, SpellEngine engine, PersonalD
                 // Sozinho só em palavra recém-fechada e vista desde o começo; ao voltar em uma, é você quem manda
                 if (settings.AutoCorrect && mistake.IsSure && word.StartKnown && !returning)
                     Apply(new WorkItem.Apply(word, mistake.Suggestions[0], Automatic: true));
-                else if (canSuggest && !TypedMore())
-                    Show(word, mistake.Suggestions, touched: false);
+                else
+                {
+                    if (settings.AutoCorrect && word.StartKnown && !returning && mistake.Suggestions.Count > 1)
+                        _doubt = (word, _buffer.Before(word, PortugueseContext.Words));
+                    if (canSuggest && !TypedMore()) Show(word, mistake.Suggestions, touched: false);
+                }
             }
             else if (settings.CapitalizeNames && word.StartKnown && !returning && engine.NameCase(word.Text) is { } name)
                 Apply(new WorkItem.Apply(word, name, Automatic: true));
@@ -425,7 +457,11 @@ internal sealed class Corrector(Settings settings, SpellEngine engine, PersonalD
     private void SettleUndo()
     {
         if (_undone is { } undone && _buffer.Contains(undone.Word)) engine.Refuse(undone.Key);
-        else if (_undo is { IsShortcut: false } undo && _buffer.Contains(undo.Word)) engine.Keep(undo.Key);
+        else if (_undo is { IsShortcut: false } undo && _buffer.Contains(undo.Word))
+        {
+            engine.Keep(undo.Key);
+            engine.Practice(undo.Original, undo.Word.Text);
+        }
         (_undone, _undo) = (null, null);
     }
 

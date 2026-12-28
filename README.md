@@ -38,7 +38,7 @@ Esses atalhos só são capturados enquanto a sugestão está na tela.
 - **Maiúsculas:** automáticas depois de ponto, em linhas novas e em nomes próprios.
 - **Atalhos de texto:** `@mail` ou `/mail` vira o seu e-mail; cadastre quantos quiser.
 - **Meu dicionário:** suas palavras.
-- **O que ele aprendeu:** as correções que você escolheu e as que recusou.
+- **O que ele aprendeu:** as correções que você escolheu, as que recusou e o seu jeito de errar.
 - **Apps ignorados:** onde ele não lê nada.
 - **Atualizações:** versão, consulta e novidades.
 
@@ -93,6 +93,9 @@ recebe atualizações.
    - o que você já escolheu antes para o mesmo erro (`LearnedCorrections`).
    Antes disso, `Rewriter` procura erros na divisão das palavras: "pore xemplo", "exem plo", "acham,os". E, quando a
    palavra seguinte fecha, palavras certas no lugar errado: "preciso de mas tempo", "isso e bom". Quem escolhe é a `Grammar`.
+   Se havia mais de uma correção possível, a palavra seguinte pode desempatar (`SpellEngine.Reconsider`): "amanhca eu".
+   O que você aceita também ensina que letras costumam sobrar, faltar ou sair trocadas (`TypingHabits`), e esses
+   erros passam a custar menos.
 8. `CaretLocator`: descobre onde está o cursor na tela, e `SuggestionPopup` abre ali.
 9. Você escolhe: `TypingBuffer` calcula o que apagar e escrever, e `TextInjector` "digita" a correção.
 
@@ -110,6 +113,8 @@ e é coberto pelos testes. O resto fica em `Corretor.App`.
   Ponto colado em minúscula ("fim.agora") não é separado, porque pode ser um endereço.
 - Palavras parecidas (mas/mais, e/é, esta/está...) saem de uma lista em `Rewriter`, e só com diferença grande.
   Muitas trocas passam em branco de propósito, para ele quase nunca mexer no que está certo.
+- A palavra seguinte só desempata se vier logo depois de um espaço, e só com vantagem grande: ele resolve cerca de
+  um terço das dúvidas. As outras continuam como sugestão.
 - Reencostar em uma palavra depende de o app informar o texto em volta do cursor.
 - Palavra fechada com Enter ou Tab não é corrigida: o texto já foi enviado ou o campo mudou. Com Shift+Enter é,
   no modo automático.
@@ -120,7 +125,8 @@ e é coberto pelos testes. O resto fica em `Corretor.App`.
 - Campos de senha são ignorados quando o app informa ao Windows que o campo é de senha.
   Se algum app seu não informar, adicione-o em Apps ignorados.
 - Nada do que você digita é gravado em disco; só ficam as palavras que você
-  adicionar (`dicionario.txt`) e os pares errado/certo que você escolher (`aprendizado.txt`), ambos em
+  adicionar (`dicionario.txt`), os pares errado/certo que você escolher (`aprendizado.txt`)
+  e a contagem das letras que você troca (`habitos.txt`, sem palavras), todos em
   `%APPDATA%\Corretor`. Apagar o arquivo apaga o aprendizado.
 
 ## Licenças de terceiros

@@ -47,7 +47,7 @@ internal sealed class PopupState
         return vk switch
         {
             VK_TAB when shown.Count > 0 => new WorkItem.Accept(shown.Id, 0),
-            VK_ESCAPE => new WorkItem.Dismiss(),
+            VK_ESCAPE => new WorkItem.Dismiss(ByUser: true),
             _ => null,
         };
     }

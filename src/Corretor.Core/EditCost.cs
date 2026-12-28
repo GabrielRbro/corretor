@@ -22,32 +22,15 @@ public static class EditCost
         Shuffled = 0.7,    // asm / mas
         Other = 1;
 
-    public static double Between(string typed, string word)
+    /// <param name="habits">Os erros que esta pessoa comete muito custam menos.</param>
+    public static double Between(string typed, string word, TypingHabits? habits = null)
     {
         typed = typed.ToLowerInvariant();
         word = word.ToLowerInvariant();
         if (typed == word) return 0;
         string a = RemoveAccents(typed), b = RemoveAccents(word);
 
-        var d = new double[a.Length + 1, b.Length + 1];
-        for (int i = 1; i <= a.Length; i++) d[i, 0] = d[i - 1, 0] + Remove(a, i - 1);
-        for (int j = 1; j <= b.Length; j++) d[0, j] = d[0, j - 1] + Insert(b, j - 1);
-
-        for (int i = 1; i <= a.Length; i++)
-        for (int j = 1; j <= b.Length; j++)
-        {
-            double replace = a[i - 1] == b[j - 1] ? (typed[i - 1] == word[j - 1] ? 0 : Accent)
-                : b[j - 1] == '-' ? 2
-                : AreNeighbors(a[i - 1], b[j - 1]) ? Neighbor
-                : Other;
-            double best = Math.Min(d[i - 1, j - 1] + replace,
-                Math.Min(d[i - 1, j] + Remove(a, i - 1), d[i, j - 1] + Insert(b, j - 1)));
-            if (i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1] && a[i - 1] != a[i - 2])
-                best = Math.Min(best, d[i - 2, j - 2] + Swap);
-            d[i, j] = best;
-        }
-
-        double cost = d[a.Length, b.Length];
+        double cost = Table(typed, word, a, b, habits)[a.Length, b.Length];
         if (a[0] != b[0]) cost += FirstLetter;
 
         // Palavra curta com as letras certas na ordem errada: os dedos foram mais rápidos que a ordem
@@ -55,7 +38,77 @@ public static class EditCost
         return shuffled ? Math.Min(cost, Shuffled) : cost;
     }
 
+    /// <summary>O custo só das letras, sem contar acentos: esquecer um acento quase nunca deixa dúvida.</summary>
+    public static double OfLetters(string typed, string word, TypingHabits? habits = null) =>
+        Between(RemoveAccents(typed), RemoveAccents(word), habits);
+
+    /// <summary>d[i, j] é o custo entre as primeiras i letras digitadas e as primeiras j da palavra.</summary>
+    private static double[,] Table(string typed, string word, string a, string b, TypingHabits? habits)
+    {
+        var d = new double[a.Length + 1, b.Length + 1];
+        for (int i = 1; i <= a.Length; i++) d[i, 0] = d[i - 1, 0] + Remove(a, i - 1, habits);
+        for (int j = 1; j <= b.Length; j++) d[0, j] = d[0, j - 1] + Insert(b, j - 1, habits);
+
+        for (int i = 1; i <= a.Length; i++)
+        for (int j = 1; j <= b.Length; j++)
+        {
+            double best = Math.Min(d[i - 1, j - 1] + Replace(typed, word, a, b, i - 1, j - 1, habits),
+                Math.Min(d[i - 1, j] + Remove(a, i - 1, habits), d[i, j - 1] + Insert(b, j - 1, habits)));
+            if (IsSwap(a, b, i, j)) best = Math.Min(best, d[i - 2, j - 2] + Turn(a, i, habits));
+            d[i, j] = best;
+        }
+        return d;
+    }
+
+    /// <summary>Os erros de letra que levam da palavra certa ao que foi digitado. Acento esquecido não conta.</summary>
+    public static IReadOnlyList<TypingError> Errors(string typed, string word)
+    {
+        string a = RemoveAccents(typed.ToLowerInvariant()), b = RemoveAccents(word.ToLowerInvariant());
+        var errors = new List<TypingError>();
+        if (a == b) return errors;
+        var d = Table(a, b, a, b, null);
+        int i = a.Length, j = b.Length;
+        while (i > 0 || j > 0)
+        {
+            // Refaz o caminho de trás para a frente: de onde veio o menor custo?
+            if (i > 0 && j > 0 && Same(d[i, j], d[i - 1, j - 1] + Replace(a, b, a, b, i - 1, j - 1, null)))
+            {
+                if (a[--i] != b[--j]) errors.Add(new(ErrorKind.Replaced, a[i], b[j]));
+            }
+            else if (IsSwap(a, b, i, j) && Same(d[i, j], d[i - 2, j - 2] + Swap))
+            {
+                errors.Add(new(ErrorKind.Swapped, a[i - 2], a[i - 1]));
+                (i, j) = (i - 2, j - 2);
+            }
+            else if (i > 0 && Same(d[i, j], d[i - 1, j] + Remove(a, i - 1, null)))
+            {
+                i--;
+                errors.Add(new(ErrorKind.Extra, a[i], a[i]));
+            }
+            else
+            {
+                j--;
+                errors.Add(new(ErrorKind.Missing, b[j], b[j]));
+            }
+        }
+        return errors;
+
+        static bool Same(double x, double y) => Math.Abs(x - y) < 1e-9;
+    }
+
+    private static bool IsSwap(string a, string b, int i, int j) =>
+        i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1] && a[i - 1] != a[i - 2];
+
+    private static double Turn(string a, int i, TypingHabits? habits) => Swap * (habits?.Factor(ErrorKind.Swapped, a[i - 2], a[i - 1]) ?? 1);
+
+    private static double Replace(string typed, string word, string a, string b, int i, int j, TypingHabits? habits) =>
+        a[i] == b[j] ? (typed[i] == word[j] ? 0 : Accent)
+        : b[j] == '-' ? 2
+        : (AreNeighbors(a[i], b[j]) ? Neighbor : Other) * (habits?.Factor(ErrorKind.Replaced, a[i], b[j]) ?? 1);
+
     /// <summary>Uma letra a mais em <paramref name="a"/>.</summary>
+    private static double Remove(string a, int i, TypingHabits? habits) => Remove(a, i) * (habits?.Factor(ErrorKind.Extra, a[i], a[i]) ?? 1);
+
     private static double Remove(string a, int i)
     {
         if (i > 0 && a[i] == a[i - 1]) return Double;
@@ -64,6 +117,8 @@ public static class EditCost
     }
 
     /// <summary>Uma letra que faltou.</summary>
+    private static double Insert(string b, int j, TypingHabits? habits) => Insert(b, j) * (habits?.Factor(ErrorKind.Missing, b[j], b[j]) ?? 1);
+
     private static double Insert(string b, int j) =>
         b[j] is '-' or ' ' or '\'' ? Separator : j > 0 && b[j] == b[j - 1] ? Double
         : "aeiou".Contains(b[j]) ? MissingVowel : Missing;

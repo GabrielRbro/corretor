@@ -440,6 +440,55 @@ foreach (string line in """
     int at = line.IndexOf(':');
     Equal($"parecidas: {line[..at]}", line[(at + 1)..], engine.InHindsight(line[..at], closed: true)?.Rights[0] ?? "nada");
 }
+// Dois erros juntos, e o acento que não conta contra
+foreach (string line in """
+    possivecl:possível!
+    informacaop:informação!
+    conseguiirr:conseguir!
+    suino:suíno!
+    comocao:comoção!
+    delacao:delação?
+    """.Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
+{
+    string[] p = line.Split(':');
+    var m = engine.FindMistake(p[0]);
+    Equal($"dois erros: {p[0]}", p[1], m is null ? "nada" : m.Suggestions.FirstOrDefault() + (m.IsSure ? "!" : "?"));
+}
+Equal("o contexto descartou a mais parecida: na dúvida, só sugere", "False", engine.FindMistake("horaio", ["é"])?.IsSure.ToString() ?? "nada");
+
+Equal("nãosei", "não sei True", engine.FindMistake("nãosei", ["mas"]) is { } ns ? $"{ns.Suggestions[0]} {ns.IsSure}" : "nada");
+
+// A palavra seguinte desempata
+Equal("desempate: amanhca eu", "amanhã", engine.Reconsider("amanhca", ["eu"], "eu") ?? "nada");
+Equal("desempate: maiúscula", "Amanhã", engine.Reconsider("Amanhca", ["eu"], "eu") ?? "nada");
+Equal("desempate: o horaio de", "horário", engine.Reconsider("horaio", ["o"], "de") ?? "nada");
+Equal("desempate: o funcionarop da", "funcionário", engine.Reconsider("funcionarop", ["o"], "da") ?? "nada");
+Equal("desempate: seguinte com erro claro", "horário", engine.Reconsider("horaio", ["o"], "dda") ?? "nada");
+Equal("desempate: seguinte desconhecida", "nada", engine.Reconsider("amanhca", ["eu"], "zapzorp") ?? "nada");
+Equal("desempate: palavra certa não muda", "nada", engine.Reconsider("casa", ["a"], "eu") ?? "nada");
+
+// O jeito de errar
+string Errors(string typed, string right) => string.Join(" ", EditCost.Errors(typed, right).Select(e => $"{e.Kind}:{e.Typed}{e.Wanted}"));
+Equal("erros: letra a mais, sem contar o acento", "Extra:cc", Errors("possivecl", "possível"));
+Equal("erros: fora de ordem", "Swapped:au", Errors("qaundo", "quando"));
+Equal("erros: faltando", "Missing:ee", Errors("tmpo", "tempo"));
+Equal("erros: tecla vizinha", "Replaced:po", Errors("obrigadp", "obrigado"));
+Equal("erros: só acento", "", Errors("nao", "não"));
+string habitsPath = Path.Combine(Path.GetTempPath(), $"habitos-{Guid.NewGuid()}.txt");
+var habits = new TypingHabits(habitsPath);
+double usual = EditCost.Between("possivecl", "possível", habits);
+for (int i = 0; i < 2; i++) habits.Add("possivecl", "possível");
+Equal("duas vezes não é hábito", "True", (EditCost.Between("possivecl", "possível", habits) == usual).ToString());
+for (int i = 0; i < 8; i++) habits.Add("possivecl", "possível");
+double now = EditCost.Between("possivecl", "possível", habits);
+Equal("hábito custa menos, mas não vira de graça", "True", (now < usual && now > usual * 0.5).ToString());
+Equal("outros erros não mudam", "True", (EditCost.Between("possivezl", "possível", habits) == EditCost.Between("possivezl", "possível")).ToString());
+Equal("arquivo só tem letras e contagem", "Extra c c 10", string.Join("|", File.ReadAllLines(habitsPath)));
+Equal("hábito volta do arquivo", now.ToString(), EditCost.Between("possivecl", "possível", new TypingHabits(habitsPath)).ToString());
+habits.Clear();
+Equal("esquecer hábitos", usual.ToString(), EditCost.Between("possivecl", "possível", habits).ToString());
+File.Delete(habitsPath);
+
 // Uma opção só: corrige sozinho
 foreach (string sure in "porexemplo derepente comcerteza abordagm suficientimente".Split(' ')) Equal($"única opção: {sure}", "corrige", engine.FindMistake(sure) is { } m ? (m.IsSure ? "corrige" : "sugere " + string.Join(", ", m.Suggestions)) : "ignora");
 Equal("nome não vira duas palavras", "False", (engine.FindMistake("Jair", startsSentence: true)?.IsSure ?? false).ToString());

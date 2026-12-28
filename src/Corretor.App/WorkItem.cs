@@ -24,5 +24,5 @@ internal abstract record WorkItem
     /// <param name="ByUser">False quando fomos nós que percebemos que era um endereço ou nome de arquivo.</param>
     public sealed record Revert(TypedWord Word, string Original, bool ByUser, string? RefusalKey = null) : WorkItem;
     public sealed record AddWord(int PopupId) : WorkItem;
-    public sealed record Dismiss : WorkItem;
+    public sealed record Dismiss(bool ByUser = false) : WorkItem;
 }
