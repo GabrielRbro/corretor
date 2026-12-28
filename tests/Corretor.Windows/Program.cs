@@ -104,10 +104,10 @@ internal static class Program
             Check("Enter não mexe em listas do app", "oi :voce\r\n@voce\r\n", () => Type("oi :voce\n@voce\n", 60));
             Check("Enter com letra roubada", "por exemplo\r\nok", () => Type("pore xemplo\nok", 60));
             Check("Enters seguidos", "oi\r\n\r\n\r\nnão ", () => Type("oi\n\n\nnao ", 40));
-            Check("para o diário", "a nao sei o jogos ", () =>
+            Check("para o diário", "a nao sei os jogos ", () =>
             {
                 Type("a nao ", 60); Thread.Sleep(500); Press(Keys.Back); Type("sei ", 60);
-                Type("o jogo ", 60); Thread.Sleep(300); Press(Keys.Back); Type("s ", 60);
+                Type("os jogo ", 60); Thread.Sleep(300); Press(Keys.Back); Type("s ", 60);
             });
             string diary = File.ReadAllText(Path.Combine(Data, "diario.txt"));
             Console.WriteLine(diary);
