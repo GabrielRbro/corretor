@@ -406,6 +406,9 @@ foreach (string line in """
     v0cê:você!
     por exemplo:nada
     a casa:nada
+    a nao:nada
+    e voce:nada
+    o joao:nada
     uol.com:nada
     fim.agora:nada
     foto.jpg:nada

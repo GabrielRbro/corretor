@@ -55,7 +55,9 @@ public sealed partial class Rewriter(Grammar grammar, Func<string, string?> know
         string left = text[first..(start - 1)];
         // Siglas, nomes e palavras que existem: não há o que consertar
         if (chunk.Any(char.IsUpper) || left.Skip(1).Any(char.IsUpper) || exists(left) && exists(chunk)) return null;
-        return Decide(text, first, text[first..], Regroup(left.ToLowerInvariant(), chunk), touching: false);
+        var fix = Decide(text, first, text[first..], Regroup(left.ToLowerInvariant(), chunk), touching: false);
+        // "a nao": cada uma já tem conserto sozinha, então juntar ("anão") só com certeza
+        return fix is { IsSure: false } && Common(left.ToLowerInvariant()) is not null && Common(chunk) is not null ? null : fix;
     }
 
     /// <summary>"eles acham,os" não diz se é "achamos" ou "acham, os". "eles acham,os jogos" diz.</summary>
