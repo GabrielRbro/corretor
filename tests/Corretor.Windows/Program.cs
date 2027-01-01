@@ -126,6 +126,10 @@ internal static class Program
             Check("em um jogo, não mexe", "eu nao vou ", () => Type("eu nao vou ", 50));
             FullScreen(false);
             Check("saiu do jogo, volta", "Eu não vou ", () => Type("eu nao vou ", 50));
+            foreach (int delay in new[] { 90, 25 })
+                Check($"espaço antes da vírgula, {delay} ms", "Oi, tudo bem, não sei, tá ", () => Type("oi , tudo bem ,nao sei, ta ", delay));
+            Check("desfazer a vírgula", "Oi , tudo ", () => { Type("oi ,", 60); Thread.Sleep(500); Press(Keys.Back); Type(" tudo ", 60); });
+            Check("é e infinitivo", "Não sei se você sabe, esse jogo é muito bom e pode mandar a lista ", () => Type("nao sei se voce sabe, esse jogo e muito bom e pode manda a lista ", 50));
             Check("endereços não mudam", "Veja uol.com e foto.jpg ", () => Type("veja uol.com e foto.jpg ", 50));
             Check("letra roubada com Shift+Enter", "Por exemplo\r\nOk", () => { Type("pore xemplo", 50); Press(Keys.Enter, Keys.ShiftKey); Type("ok", 50); });
             Check("desfazer uma vez não ensina", "A nao sei. Não, não ", () => { Type("a nao ", 60); Thread.Sleep(500); Press(Keys.Back); Type("sei. nao, nao ", 60); });

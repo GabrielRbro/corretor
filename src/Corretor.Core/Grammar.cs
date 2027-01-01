@@ -113,6 +113,8 @@ public sealed class Grammar
         int id = _phrases.IdOf(word, _isName);
         double alone = (Alone(word) + Unknown) * Math.Max(fit, 1e-9);
         chance = _phrases.Chance(context.First, context.Second, id, alone);
+        // O modelo sabe a chance de vir um nome ali, não a de vir este nome
+        if (id == _phrases.AnyName) chance *= _spoken.ShareOfNames(word);
 
         next.Sort((x, y) => y.Chance.CompareTo(x.Chance));
         if (next.Count > MaxStates) next.RemoveRange(MaxStates, next.Count - MaxStates);

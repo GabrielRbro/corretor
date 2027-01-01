@@ -8,7 +8,7 @@ public sealed class FrequencyList
 
     private readonly Dictionary<string, double> _counts = new(StringComparer.OrdinalIgnoreCase);
 
-    private readonly double _top, _total;
+    private readonly double _top, _total, _totalNames;
 
     public Entry[] Entries { get; }
 
@@ -19,6 +19,7 @@ public sealed class FrequencyList
             .Select(p => (Word: p[0], Count: double.Parse(p[1])))
             .ToList();
         _total = lines.Sum(l => l.Count);
+        _totalNames = Math.Max(1, lines.Where(l => char.IsUpper(l.Word[0])).Sum(l => l.Count));
         double top = _top = lines.Max(l => l.Count);
 
         Entries = lines.Select(l =>
@@ -43,6 +44,8 @@ public sealed class FrequencyList
     public string? NameOf(string word) => _names.GetValueOrDefault(word);
     /// <summary>A chance de uma palavra qualquer de uma conversa ser esta.</summary>
     public double Chance(string word) => Count(word) / _total;
+    /// <summary>De todas as vezes que um nome próprio aparece, quantas são este.</summary>
+    public double ShareOfNames(string word) => Count(word) / _totalNames;
     public bool Contains(string word) => _counts.ContainsKey(word);
     public double Count(string word) => _counts.GetValueOrDefault(word);
 

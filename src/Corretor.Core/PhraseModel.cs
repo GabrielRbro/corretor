@@ -40,11 +40,14 @@ internal sealed class PhraseModel
 
     public int Start => _ids["^"];
 
+    /// <summary>Um nome próprio qualquer.</summary>
+    public int AnyName => _ids["@"];
+
     /// <param name="isName">Nomes próprios desconhecidos contam como um nome qualquer.</param>
     public int IdOf(string word, Func<string, bool> isName) =>
         char.IsDigit(word[0]) ? _ids["#"]
         : _ids.TryGetValue(word, out int id) ? id
-        : isName(word) ? _ids["@"] : None;
+        : isName(word) ? AnyName : None;
 
     /// <summary>A chance de <paramref name="word"/> depois de duas palavras.</summary>
     /// <param name="alone">A chance dela sem saber que palavras vieram antes.</param>

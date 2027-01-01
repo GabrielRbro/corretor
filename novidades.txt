@@ -1,2 +1,2 @@
-0.13.0
-Correção automática bem mais esperta: entende a frase, aprende com conversa do dia a dia e acha palavras que existem mas não cabem ali ("eu goto muito"). Mais leve no PC e pausa sozinho em jogos.
+0.13.1
+Tira o espaço antes da vírgula, entende melhor letras fora de ordem ("eltras"), "e" no lugar de "é" e verbo sem o R ("pode manda"). Nomes próprios não aparecem mais na frente das palavras comuns.

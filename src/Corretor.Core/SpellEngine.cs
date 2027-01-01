@@ -23,7 +23,7 @@ public sealed class SpellEngine
     private const double EditWeight = 11, OtherLanguage = 4, Name = 8, NotInList = 2;
     private const double AccentOnly = 6;     // a favor: só faltou o acento
     private const double Foreign = 23, ForeignLetter = 0.5; // quão raro é você usar uma palavra que não conhecemos
-    private const double SecondError = 2.5;  // contra: dois erros na mesma palavra são bem mais raros que um
+    private const double SecondError = 3;    // contra: dois erros na mesma palavra são bem mais raros que um
     private const double TypedRight = 4, Agreement = 2;     // a favor de uma palavra que existe: quase sempre é ela mesma
     // A certeza para mexer sem perguntar.
     private const double Confidence = 0.92, LaterConfidence = 0.9, DoubtConfidence = 0.9, DoubtToSuggest = 0.75;
@@ -102,6 +102,7 @@ public sealed class SpellEngine
 
         if (Check(word))
         {
+            NoteAccents(word, word);
             string? better = LikelyTypo(word);
             if (better is not null) return new([MatchCase(better, word)], false);
             return CurrentLanguage == Language.Portuguese && _context.Fix(word.ToLowerInvariant(), previous) is { } fix
@@ -113,11 +114,13 @@ public sealed class SpellEngine
         if (Pt(word) || En(word))
         {
             var accented = Suggest(word);
+            NoteAccents(word, accented[0]);
             return new(accented, mayAutoCorrect && char.IsLower(word[0]) && (IsCommon(accented[0]) || NameCase(accented[0]) is not null));
         }
 
         var options = Weigh(word, previous);
         string? best = options.Count > 0 ? options[0].Word : null;
+        if (best is not null && options[0].Cost < 0.5 && EditCost.OfLetters(word, best) == 0) NoteAccents(word, best);
 
         // Começa com maiúscula e não se parece com nada: deve ser um nome
         bool capitalized = char.IsUpper(word[0]) && !word.All(char.IsUpper);
@@ -161,6 +164,23 @@ public sealed class SpellEngine
 
     // Palavras certas que até quem escreve bem troca. Confundir estas custa menos que errar uma letra.
     private const double Confusion = 0.05;
+    private const double ForgotE = 4, AfterModal = 5;
+    // Depois destas o verbo vem no infinitivo: "pode manda" é "pode mandar"
+    private static readonly HashSet<string> BeforeInfinitive =
+    [
+        "pode", "podes", "podem", "podia", "deves", "devem", "devemos", "devia", "pretendo", "gostaria", "costumo", "costuma", "poderia", "posso", "podemos", "vou", "vai", "vais", "vamos", "vão", "ia", "iria", "quero", "quer", "querem", "queria", "quis",
+        "consigo", "consegue", "consegui", "conseguiu", "deve", "devo", "deveria", "preciso", "precisa", "precisamos", "precisava", "tenta", "tentei", "vim", "fui", "foi",
+    ];
+
+    // Quem escreve "nao" e "voce" também escreve "e" querendo dizer "é". 0 = põe todos os acentos, 1 = nenhum.
+    private double _dropsAccents = 0.5;
+
+    private void NoteAccents(string typed, string right)
+    {
+        bool forgot = typed.All(char.IsAscii) && !right.All(char.IsAscii), put = !typed.All(char.IsAscii);
+        if (forgot || put) _dropsAccents = _dropsAccents * 0.85 + (forgot ? 0.15 : 0);
+    }
+
     private const double SilentR = 0.1, ForgotAccent = 2.5;
     private static readonly string[][] Confused =
     [
@@ -171,6 +191,8 @@ public sealed class SpellEngine
     ];
 
     private static IEnumerable<string> ConfusedWith(string word) => Confused.Where(g => g.Contains(word)).SelectMany(g => g).Where(w => w != word);
+
+    private static readonly HashSet<string> Demonstratives = ["isso", "isto", "aquilo", "este", "esse", "aquele", "esta", "essa", "aquela"];
 
     // Jeito de falar, não erro: "pra" não vira "para"
     private static readonly HashSet<string> Spoken = new(StringComparer.OrdinalIgnoreCase)
@@ -194,11 +216,13 @@ public sealed class SpellEngine
         string typed = text[start..(next - 1)], word = typed.ToLowerInvariant(), after = text[next..].ToLowerInvariant();
         if (typed.Skip(1).Any(char.IsUpper) || char.IsUpper(typed[0]) && SentenceStart.At(text, start) == StartKind.None) return null;
         if (Spoken.Contains(word) || IsInformal(word) || _personal.Contains(word) || !_pt.Check(word) || NameCase(word) is not null || !Exists(after)) return null;
+        var before = WordExtractor.Previous(text, start, PortugueseContext.Words, commas: true);
+        // "isso e aquilo"
+        if (word == "e" && before.Count > 0 && Demonstratives.Contains(before[0]) && Demonstratives.Contains(after)) return null;
 
-        return Weigh(word, WordExtractor.Previous(text, start, PortugueseContext.Words, commas: true), after, exists: true) is [var best, ..]
+        return Weigh(word, before, after, exists: true) is [var best, ..]
             && best.Chance >= DoubtToSuggest && !Spoken.Contains(best.Word)
-            // "isso e aquilo": o "e" certo é comum demais para o mesmo limite
-            ? new Hindsight.Fix(start, typed, [MatchCase(best.Word, typed)], best.Chance >= (word == "e" ? 0.94 : DoubtConfidence), $"{word} {after}") : null;
+            ? new Hindsight.Fix(start, typed, [MatchCase(best.Word, typed)], best.Chance >= DoubtConfidence, $"{word} {after}") : null;
     }
 
     private Mistake? FindAtStart(string word, IReadOnlyList<string> previous, int max)
@@ -352,9 +376,10 @@ public sealed class SpellEngine
         {
             foreach (string s in ConfusedWith(typed))
                 // Esquecer o acento é o caso mais comum; mas "isso e aquilo" e "a" estão certos quase sempre
-                Offer(s, typed.Length > 1 ? Confusion : 0.15, typed.Length > 1 && typed != "as" && typed == bare && EditCost.RemoveAccents(s) == bare ? -ForgotAccent : 0);
+                Offer(s, typed.Length > 1 ? Confusion : 0.15, typed.Length > 1 && typed != "as" && typed == bare && EditCost.RemoveAccents(s) == bare ? -ForgotAccent : typed == "e" ? -ForgotE * _dropsAccents : 0);
             // "tem que vê", "vai faze", "vou da uma olhada": o R final some na fala
-            if ("aáeêiíoô".Contains(typed[^1]) && bare + "r" is var verb && _ptWords.Contains(verb)) Offer(verb, SilentR, 0);
+            if ("aáeêiíoô".Contains(typed[^1]) && bare + "r" is var verb && _ptWords.Contains(verb))
+                Offer(verb, SilentR, previous.Count > 0 && BeforeInfinitive.Contains(previous[0]) ? -AfterModal : 0);
         }
         if (UseEnglish && !exists) FromList(_enWords);
         foreach (string own in _personal.Words)
@@ -430,8 +455,10 @@ public sealed class SpellEngine
                 if (Math.Abs(entry.Plain.Length - bare.Length) > length || EditCost.DifferentLetters(entry.Letters, letters) > different) continue;
                 double cost = EditCost.Between(typed, bare, entry.Lower, entry.Plain, maxEdit, _habits);
                 if (cost > maxEdit || (list == _ptWords && IsMissingAccent(entry.Word))) continue;
-                if (entry.IsName && portuguese && list == _enWords && cost > 0.3) continue; // "horaio" não é "Horatio"
-                Offer(entry.Word, cost, entry.IsName ? cost > 0.3 ? Name : Name / 2 : 0);
+                // Um nome em qualquer das listas: "slater" é palavra em inglês, mas aqui só pode ser "Slater"
+                bool name = entry.IsName || portuguese && list == _enWords && _ptWords.IsName(entry.Word);
+                if (name && portuguese && list == _enWords && cost > 0.3) continue; // "horaio" não é "Horatio"
+                Offer(entry.Word, cost, name ? cost > 0.3 ? Name : Name / 2 : 0);
             }
         }
 

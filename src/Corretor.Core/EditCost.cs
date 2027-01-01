@@ -36,7 +36,9 @@ public static class EditCost
     public static double Between(string typed, string a, string word, string b, double max, TypingHabits? habits)
     {
         if (typed == word) return 0;
-        double extra = a[0] != b[0] ? FirstLetter : 0;
+        // Trocar a ordem das duas primeiras ("eltras") não é errar a primeira letra
+        bool turned = a.Length > 1 && b.Length > 1 && a[0] == b[1] && a[1] == b[0];
+        double extra = a[0] != b[0] && !turned ? FirstLetter : 0;
         // Palavra curta com as letras certas na ordem errada: os dedos foram mais rápidos que a ordem
         double shuffled = a.Length is >= 3 and <= 6 && a.Length == b.Length && SameLetters(a, b) ? Shuffled : double.PositiveInfinity;
 

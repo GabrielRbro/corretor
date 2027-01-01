@@ -451,6 +451,10 @@ foreach (string line in """
     dois pais presentes:nada
     não quero mais nada:nada
     pai e mãe:nada
+    esse jogo e muito:é
+    pode manda a:mandar
+    quero casa nova:nada
+    ele manda a:nada
     esta casa:nada
     quero mais café:nada
     gosto mas não:nada
@@ -534,6 +538,15 @@ Equal("diário volta do arquivo", "Rewritten Undone", string.Join(" ", new Error
 Equal("diário em texto", "nao  →  não, e você desfez   (a [nao] sei)", ErrorDiary.ToText([diary.All[1]]));
 diary.Remove(diary.All);
 Equal("apagar o diário apaga o arquivo", "False", File.Exists(diaryPath).ToString());
+
+// Nomes próprios não passam na frente de palavra comum
+foreach (var (typed, right) in new[] { ("eltras", "letras"), ("letars", "letras"), ("lertas", "letras"), ("nechia", "enchia") })
+    Equal($"ordem trocada: {typed}", "True", (engine.FindMistake(typed)?.Suggestions.Take(2).Contains(right) ?? false).ToString());
+Equal("ordem trocada com contexto", "letras True", engine.FindMistake("eltras", ["as"]) is { } tr ? $"{tr.Suggestions[0]} {tr.IsSure}" : "nada");
+Equal("um erro só vale mais que dois", "letras", engine.FindMistake("eltras")?.Suggestions[0] ?? "nada");
+// Espaço antes da vírgula
+foreach (var (text, spaces) in new[] { ("oi ,", 1), ("oi  ,", 2), ("10 ,", 1), ("(sim) ,", 1), ("oi,", 0), (" ,", 0), ("oi\n ,", 0), ("oi     ,", 0), ("a - ,", 0) })
+    Equal($"espaço antes da vírgula: [{text}]", spaces.ToString(), Rewriter.SpacesBeforeComma(text).ToString());
 
 // Uma opção só: corrige sozinho
 foreach (string sure in "porexemplo derepente comcerteza abordagm suficientimente".Split(' ')) Equal($"única opção: {sure}", "corrige", engine.FindMistake(sure) is { } m ? (m.IsSure ? "corrige" : "sugere " + string.Join(", ", m.Suggestions)) : "ignora");

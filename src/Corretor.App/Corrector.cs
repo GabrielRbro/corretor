@@ -184,6 +184,7 @@ internal sealed class Corrector(Settings settings, SpellEngine engine, PersonalD
         if (_buffer.CurrentTrigger is { } typing) OfferShortcuts(typing);
         else
         {
+            if (key is { Kind: KeyKind.Char, Char: ',' } && PullComma()) return;
             bool closing = words.Count > 0 && key.Kind == KeyKind.Char && TypingBuffer.Ends(key.Char);
             if (closing && FixSpacing(ended: true, canSuggest: true)) return;
             if (closing) words = SettleDoubt(words);
@@ -196,6 +197,20 @@ internal sealed class Corrector(Settings settings, SpellEngine engine, PersonalD
             }
         }
     }
+
+    /// <summary>"oi , tudo bem": a vírgula encosta na palavra anterior.</summary>
+    private bool PullComma()
+    {
+        if (!AutoCorrect) return false;
+        var (text, start) = _buffer.Behind(ended: false);
+        int spaces = Rewriter.SpacesBeforeComma(text);
+        if (spaces == 0 || engine.ResistanceOf(CommaKey) != Resistance.None) return false;
+        var loose = new TypedWord(text[^(spaces + 1)..], true, start + text.Length - spaces - 1);
+        Apply(new WorkItem.Apply(loose, ",", Automatic: true, RefusalKey: CommaKey));
+        return true;
+    }
+
+    private const string CommaKey = "espaço antes da vírgula";
 
     /// <summary>"pore xemplo" e "acham,os". Vem antes de olhar a palavra sozinha: "xemplo" viraria "exemplo" e sobraria o "pore".</summary>
     private bool FixSpacing(bool ended, bool canSuggest)
@@ -452,7 +467,7 @@ internal sealed class Corrector(Settings settings, SpellEngine engine, PersonalD
         if (automatic)
         {
             _undo = (corrected, original ?? word.Text, isShortcut, refusalKey ?? word.Text);
-            _lastAutomatic = isShortcut ? null : (corrected, original ?? word.Text);
+            _lastAutomatic = isShortcut || refusalKey == CommaKey ? null : (corrected, original ?? word.Text);
         }
         else if (refusalKey is not null) engine.Keep(refusalKey);
         else if (!isShortcut) engine.Learn(word.Text, replacement);
