@@ -48,7 +48,11 @@ internal sealed class TrayIcon : IDisposable
         if (_window is null)
         {
             _window = new MainWindow(_app);
-            _window.FormClosed += (_, _) => _window = null;
+            _window.FormClosed += (_, _) =>
+            {
+                _window = null;
+                Task.Run(Program.Tidy); // a janela é a parte mais pesada do programa
+            };
             _window.Show();
         }
         if (_window.WindowState == FormWindowState.Minimized) _window.WindowState = FormWindowState.Normal;

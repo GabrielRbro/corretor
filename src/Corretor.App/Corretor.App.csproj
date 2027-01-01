@@ -7,6 +7,9 @@
     <AssemblyName>Corretor</AssemblyName>
     <ApplicationIcon>corretor.ico</ApplicationIcon>
     <RootNamespace>Corretor.App</RootNamespace>
+    <!-- Fica aberto o dia todo fazendo pouco: menos threads e memória valem mais que velocidade máxima -->
+    <ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>
+    <TieredPGO>false</TieredPGO>
     <!-- Permite rodar com um .NET mais novo que o 10 -->
     <RollForward>Major</RollForward>
     <Servidor Condition="'$(Servidor)' == ''">https://github.com/</Servidor>

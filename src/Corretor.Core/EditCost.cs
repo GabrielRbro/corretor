@@ -15,11 +15,12 @@ public static class EditCost
         Double = 0.4,      // cachoro / cachorro
         Neighbor = 0.6,    // tecla do lado: quandp / quando
         ExtraNeighbor = 0.5, // esbarrou na do lado: nãoi / não
-        Missing = 0.8,     // qando / quando
+        Missing = 0.6,     // qando / quando
+        ExtraOther = 0.75, // uma letra a mais, longe das vizinhas: possivecl / possível
         MissingVowel = 0.5, // qndo / quando: muita gente come vogais
         FirstLetter = 0.3, // a mais: quase ninguém erra a primeira letra
         Separator = 0.4,   // guardachuva / guarda-chuva
-        Shuffled = 0.7,    // asm / mas
+        Shuffled = 0.6,    // asm / mas
         Other = 1;
 
     /// <param name="habits">Os erros que esta pessoa comete muito custam menos.</param>
@@ -27,15 +28,53 @@ public static class EditCost
     {
         typed = typed.ToLowerInvariant();
         word = word.ToLowerInvariant();
+        return Between(typed, RemoveAccents(typed), word, RemoveAccents(word), double.MaxValue, habits);
+    }
+
+    /// <summary>O mesmo, com tudo já em minúsculas e sem acentos calculados. Para comparar com milhares de palavras.</summary>
+    /// <param name="max">Acima disso não interessa: desiste cedo e devolve infinito.</param>
+    public static double Between(string typed, string a, string word, string b, double max, TypingHabits? habits)
+    {
         if (typed == word) return 0;
-        string a = RemoveAccents(typed), b = RemoveAccents(word);
-
-        double cost = Table(typed, word, a, b, habits)[a.Length, b.Length];
-        if (a[0] != b[0]) cost += FirstLetter;
-
+        double extra = a[0] != b[0] ? FirstLetter : 0;
         // Palavra curta com as letras certas na ordem errada: os dedos foram mais rápidos que a ordem
-        bool shuffled = a.Length is >= 3 and <= 6 && a.Length == b.Length && a.Order().SequenceEqual(b.Order());
-        return shuffled ? Math.Min(cost, Shuffled) : cost;
+        double shuffled = a.Length is >= 3 and <= 6 && a.Length == b.Length && SameLetters(a, b) ? Shuffled : double.PositiveInfinity;
+
+        // Só três linhas da tabela por vez, na pilha: aqui passa a lista inteira de palavras a cada erro
+        int width = b.Length + 1;
+        if (width > 64) return double.PositiveInfinity;
+        Span<double> before = stackalloc double[width], last = stackalloc double[width], row = stackalloc double[width];
+        for (int j = 1; j < width; j++) last[j] = last[j - 1] + Insert(b, j - 1, habits);
+        double lastBest = 0;
+        for (int i = 1; i <= a.Length; i++)
+        {
+            double remove = Remove(a, i - 1, habits);
+            double best = row[0] = last[0] + remove;
+            for (int j = 1; j < width; j++)
+            {
+                double cost = Math.Min(last[j - 1] + Replace(typed, word, a, b, i - 1, j - 1, habits),
+                    Math.Min(last[j] + remove, row[j - 1] + Insert(b, j - 1, habits)));
+                if (IsSwap(a, b, i, j)) cost = Math.Min(cost, before[j - 2] + Turn(a, i, habits));
+                row[j] = cost;
+                if (cost < best) best = cost;
+            }
+            // Uma troca de ordem pula uma linha, por isso olha as duas últimas
+            if (Math.Min(best, lastBest) + extra > max) return shuffled <= max ? shuffled : double.PositiveInfinity;
+            lastBest = best;
+            var free = before;
+            before = last;
+            last = row;
+            row = free;
+        }
+        return Math.Min(last[b.Length] + extra, shuffled);
+    }
+
+    private static bool SameLetters(string a, string b)
+    {
+        Span<int> counts = stackalloc int[128];
+        foreach (char c in a) if (c < 128) counts[c]++;
+        foreach (char c in b) if (c >= 128 || --counts[c] < 0) return false;
+        return true;
     }
 
     /// <summary>O custo só das letras, sem contar acentos: esquecer um acento quase nunca deixa dúvida.</summary>
@@ -113,7 +152,7 @@ public static class EditCost
     {
         if (i > 0 && a[i] == a[i - 1]) return Double;
         bool bumped = i > 0 && AreNeighbors(a[i], a[i - 1]) || i + 1 < a.Length && AreNeighbors(a[i], a[i + 1]);
-        return bumped ? ExtraNeighbor : Other;
+        return bumped ? ExtraNeighbor : ExtraOther;
     }
 
     /// <summary>Uma letra que faltou.</summary>

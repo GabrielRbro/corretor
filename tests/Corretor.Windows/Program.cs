@@ -17,19 +17,67 @@ internal static class Program
     private static int Main(string[] args)
     {
         Console.OutputEncoding = Encoding.UTF8;
-        _exe = Path.GetFullPath(args[0]);
+        bool measure = args[0] == "--medir";
+        _exe = Path.GetFullPath(args[^1]);
         _box = new TextBox { Multiline = true, Dock = DockStyle.Fill, Font = new Font("Segoe UI", 12), AcceptsTab = true };
         _form = new Form { Text = "Teste", ClientSize = new Size(900, 400), TopMost = true };
         _form.Controls.Add(_box);
         _form.Shown += (_, _) => new Thread(() =>
         {
-            try { Run(); }
+            try { if (measure) Measure(); else Run(); }
             catch (Exception e) { Console.WriteLine(e); _failures++; }
             _form.BeginInvoke(_form.Close);
         }) { IsBackground = true }.Start();
         Application.Run(_form);
         Console.WriteLine(_failures == 0 ? "Tudo certo no Windows." : $"{_failures} falharam.");
         return _failures == 0 ? 0 : 1;
+    }
+
+    /// <summary>Quanto o Corretor pesa: memória, e processador parado, digitando e mexendo o mouse.</summary>
+    private static void Measure()
+    {
+        using (Start(autoCorrect: true, capitals: true))
+        {
+            using var app = Process.GetProcessesByName("Corretor").Single();
+            Thread.Sleep(5000);
+            app.Refresh();
+            Console.WriteLine($"memória: {app.PrivateMemorySize64 >> 20} MB reservada, {app.WorkingSet64 >> 20} MB em uso");
+            double Cpu(Action action)
+            {
+                app.Refresh();
+                var before = app.TotalProcessorTime;
+                action();
+                app.Refresh();
+                return (app.TotalProcessorTime - before).TotalMilliseconds;
+            }
+            void Mouse() { for (int i = 0; i < 5000; i++) { mouse_event(1, i % 2 == 0 ? 3 : -3, 0, 0, 0); Thread.Sleep(1); } }
+
+            Console.WriteLine($"parado 20 s: {Cpu(() => Thread.Sleep(20_000)):F0} ms de processador");
+            _form.Invoke(() => { _form.Activate(); _box.Focus(); });
+            string text = string.Concat(Enumerable.Repeat("eu acho que o sistma nao esta bom e quero mudar isso hoje ", 6));
+            Console.WriteLine($"digitando {text.Length} teclas: {Cpu(() => { Type(text, 60); Thread.Sleep(1000); }):F0} ms");
+            Console.WriteLine($"5000 movimentos do mouse, escrevendo: {Cpu(Mouse):F0} ms");
+            FullScreen(true);
+            Type("wasd", 60);
+            Thread.Sleep(500);
+            Console.WriteLine($"5000 movimentos do mouse, em um jogo: {Cpu(Mouse):F0} ms");
+            FullScreen(false);
+            app.Refresh();
+            Console.WriteLine($"memória depois de usar: {app.PrivateMemorySize64 >> 20} MB reservada, {app.WorkingSet64 >> 20} MB em uso");
+        }
+    }
+
+    // Como um jogo em janela sem bordas: cobre o monitor inteiro, sem estar maximizado
+    private static void FullScreen(bool on)
+    {
+        _form.Invoke(() =>
+        {
+            _form.FormBorderStyle = on ? FormBorderStyle.None : FormBorderStyle.Sizable;
+            _form.Bounds = on ? Screen.FromControl(_form).Bounds : new Rectangle(50, 50, 916, 439);
+            _form.Activate();
+            _box.Focus();
+        });
+        Thread.Sleep(2500); // a resposta sobre a janela vale por 2 s
     }
 
     private static void Run()
@@ -70,6 +118,15 @@ internal static class Program
             Check("vírgula sem espaço depois", "Sim, mas não ", () => Type("sim,mas nao ", 50));
             Check("desfazer a divisão", "Como pore xemplo ok ", () => { Type("como pore xemplo ", 60); Thread.Sleep(500); Press(Keys.Back); Type("ok ", 60); });
             Check("palavras parecidas", "Isso é bom, preciso de mais tempo ", () => Type("isso e bom, preciso de mas tempo ", 50));
+            foreach (int delay in new[] { 90, 25 })
+                Check($"contexto de conversa, {delay} ms", "Eu quero mais café e também não sei se você vai ", () => Type("eu quero mas café e tambe nao sei se vcoe vai ".Replace("café", "cafe"), delay));
+            Check("palavra que existe, mas não cabe ali", "Eu gosto muito e todo mundo sabe ", () => Type("eu goto muito e todo mudo sabe ", 50));
+            Check("erros de dedo comuns", "Nós precisamos analisar o impacto no computador ", () => Type("nos precisamos analizar o impcato no computardor ", 50));
+            Check("jeito de falar não muda", "Vou pra casa e a gente fala pro pessoal ", () => Type("vou pra casa e a gente fala pro pessoal ", 50));
+            FullScreen(true);
+            Check("em um jogo, não mexe", "eu nao vou ", () => Type("eu nao vou ", 50));
+            FullScreen(false);
+            Check("saiu do jogo, volta", "Eu não vou ", () => Type("eu nao vou ", 50));
             Check("endereços não mudam", "Veja uol.com e foto.jpg ", () => Type("veja uol.com e foto.jpg ", 50));
             Check("letra roubada com Shift+Enter", "Por exemplo\r\nOk", () => { Type("pore xemplo", 50); Press(Keys.Enter, Keys.ShiftKey); Type("ok", 50); });
             Check("desfazer uma vez não ensina", "A nao sei. Não, não ", () => { Type("a nao ", 60); Thread.Sleep(500); Press(Keys.Back); Type("sei. nao, nao ", 60); });

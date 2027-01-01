@@ -136,49 +136,4 @@ public sealed partial class Rewriter(Grammar grammar, Func<string, string?> know
         "nós" when verb.EndsWith("am") || verb.EndsWith("em") => 12,
         _ => 0,
     };
-
-    // Palavras que existem e se confundem, e quanto a outra precisa fazer mais sentido para trocar.
-    // Os números vêm de textos corretos: são os que quase nunca mexem no que já estava certo.
-    private static readonly Dictionary<string, (string Right, double Gain)[]> Confusions = new()
-    {
-        ["esta"] = [("está", 2.5)], ["da"] = [("dá", 4)], ["pais"] = [("país", 2.5)], ["la"] = [("lá", 3)],
-        ["mas"] = [("mais", 5)], ["mais"] = [("mas", 5)], ["nos"] = [("nós", 5)], ["as"] = [("às", 5.5)],
-        ["e"] = [("é", 8)], ["a"] = [("há", 5.5)], ["tem"] = [("têm", 5.5)], ["vem"] = [("vêm", 5.5)],
-        ["sem"] = [("cem", 5)], ["cem"] = [("sem", 4)], ["traz"] = [("trás", 3)], ["trás"] = [("traz", 3)],
-        ["mal"] = [("mau", 5)], ["mau"] = [("mal", 5)], ["por"] = [("pôr", 4)],
-        ["analise"] = [("análise", 2.5)], ["pratica"] = [("prática", 3)], ["critica"] = [("crítica", 3)], ["publica"] = [("pública", 3)],
-    };
-
-    // Depois destas, "mas" quase sempre era "mais". Depois de um adjetivo não: "bonito mas caro" está certo.
-    private static readonly HashSet<string> BeforeMore =
-    [
-        "de", "do", "da", "o", "a", "os", "as", "um", "no", "na", "com", "por", "sem", "que", "cada", "vez", "é", "era", "foi", "são", "ser", "está", "estão",
-        "ficou", "ficar", "fica", "muito", "bem", "pouco", "ainda", "nada", "nunca", "nem", "tem", "ter", "tenho", "temos", "quero", "quer", "preciso", "precisa",
-    ];
-
-    /// <summary>"preciso de mas tempo", "ele esta aqui", "isso e bom": quem decide é a palavra seguinte.</summary>
-    /// <param name="text">O que foi digitado, terminando na palavra seguinte à duvidosa.</param>
-    public Hindsight.Fix? Confusion(string text)
-    {
-        int next = text.Length;
-        while (next > 0 && char.IsLetter(text[next - 1])) next--;
-        if (next == text.Length || next < 2 || text[next - 1] != ' ') return null;
-        int start = next - 1;
-        while (start > 0 && char.IsLetter(text[start - 1])) start--;
-        if (start == next - 1 || start > 0 && !char.IsWhiteSpace(text[start - 1])
-            || start > 1 && text[start - 2] == '-') return null; // "colocá - la"
-
-        string typed = text[start..(next - 1)], word = typed.ToLowerInvariant(), after = text[next..].ToLowerInvariant();
-        if (!Confusions.TryGetValue(word, out var options) || typed.Skip(1).Any(char.IsUpper) || !exists(after)) return null;
-
-        var before = Before(text, start);
-        double asIs = grammar.Score([.. before, word, after], before.Count);
-        string last = before.LastOrDefault() ?? "";
-        if (word == "mas" && !BeforeMore.Contains(last)) return null;
-        double discount = word == "e" && last is ("isso" or "isto" or "aquilo") ? 3 : 0;
-        foreach (var (right, gain) in options)
-            if (grammar.Score([.. before, right, after], before.Count) - asIs >= gain - discount)
-                return new Hindsight.Fix(start, typed, [Hindsight.WithCaseOf(typed, right)], true, $"{word} {after}");
-        return null;
-    }
 }

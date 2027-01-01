@@ -95,8 +95,22 @@ internal static class Native
     [DllImport("user32", CharSet = CharSet.Unicode)]
     public static extern nint SendMessageTimeoutW(nint hwnd, uint msg, nint wParam, [Out] char[] lParam, uint flags, uint timeout, out nint result);
 
-    public const int GWL_STYLE = -16, ES_MULTILINE = 4;
+    public const int GWL_STYLE = -16, ES_MULTILINE = 4, WS_CAPTION = 0xC00000;
     [DllImport("user32")] public static extern int GetWindowLongW(nint hwnd, int index);
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct MONITORINFO
+    {
+        public int cbSize;
+        public RECT rcMonitor, rcWork;
+        public int dwFlags;
+    }
+
+    [DllImport("user32")] public static extern bool IsZoomed(nint hwnd);
+    [DllImport("user32")] public static extern nint MonitorFromWindow(nint hwnd, uint flags);
+    [DllImport("user32")] public static extern bool GetMonitorInfoW(nint monitor, ref MONITORINFO info);
+    [DllImport("kernel32")] public static extern nint GetCurrentProcess();
+    [DllImport("kernel32")] public static extern bool SetProcessWorkingSetSize(nint process, nint min, nint max);
 
     // Digitar em nome do usuário
 

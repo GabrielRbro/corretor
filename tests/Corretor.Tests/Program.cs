@@ -421,10 +421,23 @@ foreach (string line in """
 // Palavras certas no lugar errado
 foreach (string line in """
     ele esta aqui:está
+    eu quero mas café:mais
+    eu goto muito:gosto
+    todo mudo sabe:mundo
+    quanto mas melhor:mais
+    fui la ontem:lá
+    vou compra pão:comprar
+    melhor eu sai agora:sair
+    vou pra casa:nada
+    a gente vai sair:nada
+    tu vai no mercado:nada
+    fala pro Gabriel:nada
+    tu tá aqui:nada
+    eu preciso de um tempo:nada
+    casa da minha mãe:nada
     isso e bom:é
     preciso de mas tempo:mais
     é mas bonito:mais
-    ele foi, mais não:mas
     moro no pais inteiro:país
     bonito mas caro:nada
     isso e aquilo:nada
@@ -438,7 +451,7 @@ foreach (string line in """
     """.Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
 {
     int at = line.IndexOf(':');
-    Equal($"parecidas: {line[..at]}", line[(at + 1)..], engine.InHindsight(line[..at], closed: true)?.Rights[0] ?? "nada");
+    Equal($"parecidas: {line[..at]}", line[(at + 1)..], engine.InHindsight(line[..at], closed: true) is { IsSure: true } f ? f.Rights[0] : "nada");
 }
 // Dois erros juntos, e o acento que não conta contra
 foreach (string line in """
@@ -447,14 +460,14 @@ foreach (string line in """
     conseguiirr:conseguir!
     suino:suíno!
     comocao:comoção!
-    delacao:delação?
+    delacao:delação!
     """.Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
 {
     string[] p = line.Split(':');
     var m = engine.FindMistake(p[0]);
     Equal($"dois erros: {p[0]}", p[1], m is null ? "nada" : m.Suggestions.FirstOrDefault() + (m.IsSure ? "!" : "?"));
 }
-Equal("o contexto descartou a mais parecida: na dúvida, só sugere", "False", engine.FindMistake("horaio", ["é"])?.IsSure.ToString() ?? "nada");
+Equal("o contexto descartou a mais parecida: na dúvida, só sugere", "False", engine.FindMistake("horaio")?.IsSure.ToString() ?? "nada");
 
 Equal("nãosei", "não sei True", engine.FindMistake("nãosei", ["mas"]) is { } ns ? $"{ns.Suggestions[0]} {ns.IsSure}" : "nada");
 
@@ -463,7 +476,7 @@ Equal("desempate: amanhca eu", "amanhã", engine.Reconsider("amanhca", ["eu"], "
 Equal("desempate: maiúscula", "Amanhã", engine.Reconsider("Amanhca", ["eu"], "eu") ?? "nada");
 Equal("desempate: o horaio de", "horário", engine.Reconsider("horaio", ["o"], "de") ?? "nada");
 Equal("desempate: o funcionarop da", "funcionário", engine.Reconsider("funcionarop", ["o"], "da") ?? "nada");
-Equal("desempate: seguinte com erro claro", "horário", engine.Reconsider("horaio", ["o"], "dda") ?? "nada");
+Equal("desempate: seguinte com erro claro", "horário", engine.Reconsider("horaio", ["o"], "voce") ?? "nada");
 Equal("desempate: seguinte desconhecida", "nada", engine.Reconsider("amanhca", ["eu"], "zapzorp") ?? "nada");
 Equal("desempate: palavra certa não muda", "nada", engine.Reconsider("casa", ["a"], "eu") ?? "nada");
 

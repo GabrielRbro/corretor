@@ -41,7 +41,7 @@ jobs:
         shell: bash
         run: >
           dotnet publish src/Corretor.App -c Release -r win-x64 --self-contained
-          -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true
+          -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:PublishReadyToRun=true
           -p:DebugType=none "-p:Repositorio=$GITHUB_REPOSITORY" -o publicado
       - name: Gerar o instalador
         shell: pwsh

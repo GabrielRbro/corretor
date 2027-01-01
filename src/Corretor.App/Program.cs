@@ -49,7 +49,7 @@ internal static class Program
         using var popup = new SuggestionPopup(state, corrector.Post);
         using var tray = new TrayIcon(new(settings, engine, personal, learned, habits, diary, shortcuts, corrector, new Updater()));
 
-        var hook = new InputHook(state, corrector.Post, corrector.CorrectsBeforeLine);
+        var hook = new InputHook(state, corrector.Post, corrector.CorrectsBeforeLine, corrector.ShouldRest);
         var hookThread = new Thread(hook.Run) { IsBackground = true, Name = "Hook", Priority = ThreadPriority.Highest };
         hookThread.Start();
         corrector.Start(popup, hook);
@@ -58,8 +58,16 @@ internal static class Program
         // Ao ligar o PC ou depois de se atualizar, fica quieto no ícone
         if (!args.Contains(Settings.MinimizedArgument)) tray.OpenWindow();
 
+        Tidy();
         Application.Run();
         hook.Stop();
         hookThread.Join(1000);
+    }
+
+    /// <summary>Carregar os dicionários deixa muita memória usada uma vez só. Devolve ao Windows.</summary>
+    public static void Tidy()
+    {
+        GC.Collect(GC.MaxGeneration, GCCollectionMode.Aggressive, blocking: true, compacting: true);
+        Native.SetProcessWorkingSetSize(Native.GetCurrentProcess(), -1, -1);
     }
 }

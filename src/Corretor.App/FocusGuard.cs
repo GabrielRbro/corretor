@@ -10,13 +10,14 @@ internal sealed class FocusGuard(Settings settings, IUIAutomation automation)
     private const int UIA_ControlTypePropertyId = 30003, UIA_IsPasswordPropertyId = 30019;
     private const int UIA_WindowControlTypeId = 50032, UIA_PaneControlTypeId = 50033;
 
-    public bool CanRead(nint window)
+    /// <param name="app">O nome do processo da janela, sem .exe.</param>
+    public bool CanRead(nint window, string app)
     {
         try
         {
             Native.GetWindowThreadProcessId(window, out uint pid);
             if (pid == Environment.ProcessId) return false; // a nossa própria janela
-            if (settings.ModeOf(AppOf(window)) == AppMode.Ignore) return false;
+            if (settings.ModeOf(app) == AppMode.Ignore) return false;
 
             automation.GetFocusedElement(out var element);
             if (element is null) return false;

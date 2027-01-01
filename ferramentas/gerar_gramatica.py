@@ -8,7 +8,7 @@ O arquivo guarda, em contagens:
   S  três etiquetas seguidas               S <a> <b> <c> <vezes>      (números das etiquetas; -1 = começo)
   W  que etiquetas cada palavra recebe     W <palavra> <etiqueta>:<vezes> ...
   F  o mesmo por final de palavra          F <final> <etiqueta>:<vezes> ...
-  P  duas palavras seguidas                P <a> <b> <vezes>          (^ = começo da frase)
+Que palavras vêm depois de quais está em frases.bin (gerar_frases.py).
 """
 import collections, glob, sys
 
@@ -59,19 +59,18 @@ def sentences(path):
         yield out
 
 
-words, tags, triples, pairs = collections.defaultdict(C), C(), C(), C()
+words, tags, triples = collections.defaultdict(C), C(), C()
 for treebank in treebanks:
     for path in sorted(glob.glob(f"{treebank}/*.conllu")):
         if "-test" in path:
             continue  # reservado para medir a qualidade
         for sentence in sentences(path):
-            a = b = previous = "^"
+            a = b = "^"
             for word, t in sentence:
                 words[word][t] += 1
                 tags[t] += 1
                 triples[a, b, t] += 1
-                pairs[previous, word] += 1
-                a, b, previous = b, t, word
+                a, b = b, t
 
 endings = collections.defaultdict(C)
 for word, counts in words.items():
@@ -94,6 +93,3 @@ with open(f"{folder}/gramatica.txt", "w", encoding="utf8", newline="\n") as out:
     for ending, counts in endings.items():
         if sum(counts.values()) >= 10:
             out.write(f"F {ending} {top(counts, 6)}\n")
-    for (a, b), n in pairs.items():
-        if n >= 2 and clean(a) and clean(b):
-            out.write(f"P {a} {b} {n}\n")

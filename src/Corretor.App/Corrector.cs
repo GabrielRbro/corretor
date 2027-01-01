@@ -58,6 +58,9 @@ internal sealed class Corrector(Settings settings, SpellEngine engine, PersonalD
         return shift ? settings.CorrectsAloneIn(app.Name) || settings.CapitalizeNames : settings.CorrectsBeforeEnter(app.Name);
     }
 
+    /// <summary>Não há o que fazer nesta janela: pausado, ou é um jogo. Chamado pela thread do hook.</summary>
+    public bool ShouldRest(nint window) => Paused || settings.PauseInGames && GameDetector.IsGame(window);
+
     public void Post(WorkItem item) => _queue.Add(item);
 
     public void Start(SuggestionPopup popup, InputHook hook)
@@ -150,7 +153,7 @@ internal sealed class Corrector(Settings settings, SpellEngine engine, PersonalD
         }
 
         // Pergunta a cada palavra: alguns programas pulam sozinhos para o campo de senha
-        if (key.Kind == KeyKind.Char && !char.IsWhiteSpace(key.Char) && _buffer.AtWordStart && !_guard.CanRead(window))
+        if (key.Kind == KeyKind.Char && !char.IsWhiteSpace(key.Char) && _buffer.AtWordStart && !_guard.CanRead(window, _app.Name))
         {
             _buffer.Reset();
             _skipping = true;
@@ -304,7 +307,7 @@ internal sealed class Corrector(Settings settings, SpellEngine engine, PersonalD
                     mistake = mistake with { Suggestions = mistake.Suggestions.Select(s => engine.NameCase(s) ?? s).ToList() };
 
                 // Sozinho só em palavra recém-fechada e vista desde o começo; ao voltar em uma, é você quem manda
-                bool obvious = !onlyObvious || mistake.Suggestions.Count == 1
+                bool obvious = !onlyObvious || mistake.Suggestions.Count == 1 || mistake.Chance >= 0.97
                     || mistake.Suggestions.Count > 0 && EditCost.RemoveAccents(mistake.Suggestions[0]).Equals(EditCost.RemoveAccents(word.Text), StringComparison.OrdinalIgnoreCase);
                 if (AutoCorrect && mistake.IsSure && obvious && word.StartKnown && !returning)
                     Apply(new WorkItem.Apply(word, mistake.Suggestions[0], Automatic: true));
@@ -391,7 +394,7 @@ internal sealed class Corrector(Settings settings, SpellEngine engine, PersonalD
     /// <summary>Você clicou ou andou com as setas até uma palavra: se ela estiver errada, oferece a correção.</summary>
     private void Touch()
     {
-        if (Paused || Native.GetForegroundWindow() != _window || !_guard.CanRead(_window)) return;
+        if (Paused || Native.GetForegroundWindow() != _window || !_guard.CanRead(_window, _app.Name)) return;
         if (_reader.Read(_window) is not { } at || TouchedWord(at) is not { } word) return;
 
         var previous = WordExtractor.Previous(at.Text, (int)word.Position, PortugueseContext.Words);

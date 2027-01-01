@@ -10,7 +10,6 @@ public sealed class Grammar
     private readonly record struct Reading(int Tag, double Chance, double TagShare); // um dos tipos que a palavra pode ter
 
     private const int Start = -1;
-    private const int PairStrength = 30;  // quantas vezes um par precisa aparecer para valer mais que a gramática
     private const int MaxStates = 12;
     private const double Unknown = 2e-8;
 
@@ -18,16 +17,18 @@ public sealed class Grammar
     private readonly Dictionary<long, int> _triples = [], _doubles = [], _doubleContexts = [];
     private readonly Dictionary<int, int> _singleContexts = [];
     private readonly Dictionary<string, (int Tag, int Count)[]> _words = [], _endings = [];
-    private readonly Dictionary<(string, string), int> _pairs = [];
-    private readonly Dictionary<string, int> _firsts = [];
-    private readonly Dictionary<string, double> _chances = [];
+    private readonly PhraseModel _phrases;
+    private readonly Func<string, bool> _isName;
+    private readonly FrequencyList _spoken;
     private readonly Dictionary<string, Reading[]> _readings = []; // já calculadas
     private readonly double _total;
 
-    public Grammar(string path, FrequencyList frequencies)
+    public Grammar(string folder, FrequencyList frequencies)
     {
-        var wordCounts = new Dictionary<string, int>();
-        foreach (string line in File.ReadLines(path))
+        _phrases = new PhraseModel(Path.Combine(folder, "frases.bin"));
+        _isName = frequencies.IsName;
+        _spoken = frequencies;
+        foreach (string line in File.ReadLines(Path.Combine(folder, "gramatica.txt")))
         {
             string[] p = line.Split(' ');
             switch (p[0])
@@ -44,28 +45,20 @@ public sealed class Grammar
                 }
                 case "W":
                     _words[p[1]] = Counts(p);
-                    wordCounts[p[1]] = _words[p[1]].Sum(t => t.Count);
                     break;
                 case "F": _endings[p[1]] = Counts(p); break;
-                case "P":
-                    _pairs[(p[1], p[2])] = int.Parse(p[3]);
-                    Add(_firsts, p[1], int.Parse(p[3]));
-                    break;
             }
         }
         _total = _tagCounts.Sum();
-
-        // Metade legendas de filmes (conversa), metade textos anotados (escrita)
-        double spoken = frequencies.Entries.Sum(e => frequencies.Count(e.Word));
-        foreach (var e in frequencies.Entries)
-            _chances.TryAdd(e.Word.ToLowerInvariant(), 0.5 * frequencies.Count(e.Word) / spoken);
-        foreach (var (word, n) in wordCounts)
-            _chances[word] = _chances.GetValueOrDefault(word) + 0.5 * n / _total;
 
         static (int, int)[] Counts(string[] p) =>
             p[2..].Select(x => x.Split(':')).Select(x => (int.Parse(x[0]), int.Parse(x[1]))).ToArray();
         static void Add<T>(Dictionary<T, int> d, T key, int n) where T : notnull => d[key] = d.GetValueOrDefault(key) + n;
     }
+
+    // Metade legendas de filmes (conversa), metade textos anotados (escrita)
+    private double Alone(string word) =>
+        0.5 * _spoken.Chance(word) + (_words.TryGetValue(word, out var tags) ? 0.5 * tags.Sum(t => t.Count) / _total : 0);
 
     private static long Key(int a, int b, int c) => ((a + 1L) << 40) | ((b + 1L) << 20) | (c + 1L);
 
@@ -74,36 +67,57 @@ public sealed class Grammar
     /// Só serve para comparar versões da mesma frase: a maior faz mais sentido.
     /// </summary>
     /// <param name="words">Em minúsculas. A pontuação conta como palavra.</param>
-    public double Score(IReadOnlyList<string> words, int from = 0)
-    {
-        List<(int A, int B, double Chance)> states = [(Start, Start, 1)];
-        string previous = "^";
-        double result = 0;
-        for (int i = 0; i < words.Count; i++)
-        {
-            var next = new Dictionary<(int, int), double>();
-            double fit = 0;
-            var readings = ReadingsOf(words[i]);
-            foreach (var (a, b, chance) in states)
-            foreach (var r in readings)
-            {
-                double x = chance * Follows(a, b, r.Tag) * r.Chance / r.TagShare;
-                next[(b, r.Tag)] = next.GetValueOrDefault((b, r.Tag)) + x;
-                fit += x;
-            }
-            if (i >= from)
-            {
-                double alone = (_chances.GetValueOrDefault(words[i]) + Unknown) * Math.Max(fit, 1e-9);
-                result += Math.Log((_pairs.GetValueOrDefault((previous, words[i])) + PairStrength * alone)
-                    / (_firsts.GetValueOrDefault(previous) + PairStrength));
-            }
+    public double Score(IReadOnlyList<string> words, int from = 0) => Continue(After(words.Take(from)), words.Skip(from));
 
-            var best = next.OrderByDescending(s => s.Value).Take(MaxStates).ToList();
-            double sum = Math.Max(best.Sum(s => s.Value), 1e-300);
-            states = best.Select(s => (s.Key.Item1, s.Key.Item2, s.Value / sum)).ToList();
-            previous = words[i];
+    /// <summary>O que já foi escrito antes, pronto para comparar várias continuações sem refazer a conta.</summary>
+    public sealed class Context
+    {
+        internal (int A, int B, double Chance)[] States = [(Start, Start, 1)];
+        internal int First, Second;
+    }
+
+    public Context After(IEnumerable<string> words)
+    {
+        var context = new Context { First = _phrases.Start, Second = _phrases.Start };
+        foreach (string word in words) context = Next(context, word, out _);
+        return context;
+    }
+
+    /// <summary>Logaritmo da chance de estas palavras virem em seguida.</summary>
+    public double Continue(Context context, IEnumerable<string> words)
+    {
+        double result = 0;
+        foreach (string word in words)
+        {
+            context = Next(context, word, out double chance);
+            result += Math.Log(chance);
         }
         return result;
+    }
+
+    private Context Next(Context context, string word, out double chance)
+    {
+        var readings = ReadingsOf(word);
+        var next = new List<(int A, int B, double Chance)>(context.States.Length * readings.Length);
+        double fit = 0;
+        foreach (var r in readings)
+        foreach (var (a, b, before) in context.States)
+        {
+            double x = before * Follows(a, b, r.Tag) * r.Chance / r.TagShare;
+            fit += x;
+            int same = next.FindIndex(n => n.A == b && n.B == r.Tag);
+            if (same < 0) next.Add((b, r.Tag, x));
+            else next[same] = (b, r.Tag, next[same].Chance + x);
+        }
+
+        int id = _phrases.IdOf(word, _isName);
+        double alone = (Alone(word) + Unknown) * Math.Max(fit, 1e-9);
+        chance = _phrases.Chance(context.First, context.Second, id, alone);
+
+        next.Sort((x, y) => y.Chance.CompareTo(x.Chance));
+        if (next.Count > MaxStates) next.RemoveRange(MaxStates, next.Count - MaxStates);
+        double sum = Math.Max(next.Sum(s => s.Chance), 1e-300);
+        return new Context { States = next.Select(s => (s.A, s.B, s.Chance / sum)).ToArray(), First = context.Second, Second = id };
     }
 
     /// <summary>A chance de um tipo de palavra depois de outros dois. Sem exemplos suficientes, olha só o último.</summary>

@@ -39,6 +39,9 @@ internal sealed class Settings
     /// <summary>Guarda no PC as correções desfeitas e as palavras reescritas, com poucas palavras em volta.</summary>
     public bool Diary { get; set; }
 
+    /// <summary>Em jogos, não olha nada nem acompanha o mouse.</summary>
+    public bool PauseInGames { get; set; } = true;
+
     /// <summary>Procura versões novas no GitHub. Com false, só quando você pedir.</summary>
     public bool AutoUpdate { get; set; } = true;
 
@@ -78,6 +81,7 @@ internal sealed class Settings
 
     public bool CorrectsBeforeEnter(string app) => HasEnterRule(app) && CorrectsAloneIn(app);
 
+    [System.Text.Json.Serialization.JsonIgnore]
     public IEnumerable<string> AppsWithRules =>
         ExcludedApps.Concat(SuggestOnlyApps).Concat(AutoCorrectApps).Concat(EnterApps).Distinct(StringComparer.OrdinalIgnoreCase);
 

@@ -29,14 +29,17 @@ public static class WordExtractor
     /// As palavras antes da posição <paramref name="end"/>, na mesma frase, em minúsculas,
     /// da mais próxima para a mais distante.
     /// </summary>
-    public static IReadOnlyList<string> Previous(string text, int end, int max)
+    public static IReadOnlyList<string> Previous(string text, int end, int max, bool commas = false)
     {
         var words = new List<string>();
         int i = end;
         while (words.Count < max)
         {
             while (i > 0 && !char.IsLetterOrDigit(text[i - 1]))
+            {
                 if (".!?;:\n\r\t/".Contains(text[--i])) return words;
+                if (commas && text[i] == ',') words.Add(",");
+            }
             if (i == 0) return words;
             int stop = i;
             while (i > 0 && (char.IsLetterOrDigit(text[i - 1]) || text[i - 1] is '-' or '\'' or '’')) i--;

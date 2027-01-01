@@ -88,17 +88,16 @@ recebe atualizações.
 4. `FocusGuard`: descarta se for campo de senha ou app excluído.
 5. `TypingBuffer`: junta as teclas. Espaço, pontuação, Enter ou Tab fecham a palavra.
 6. `WordExtractor`: tira a pontuação e ignora URLs, e-mails, código e siglas.
-7. `SpellEngine`: verifica no seu dicionário, no português e no inglês. Para ordenar as sugestões, soma:
-   - o tipo de erro (`EditCost`): acento esquecido custa pouco, tecla vizinha um pouco mais, letra nada a ver muito;
-   - quão rara é a palavra (`FrequencyList`);
-   - se faz sentido depois das palavras anteriores (`Grammar`, um modelo estatístico da frase, treinado em textos corrigidos);
-   - se combina em gênero, número e uso com até 3 palavras anteriores da frase (`PortugueseContext`);
+7. `SpellEngine`: verifica no seu dicionário, no português e no inglês. Se está errada, calcula a chance de cada correção:
+   - quão fácil é errar assim (`EditCost`): acento esquecido custa pouco, tecla vizinha um pouco mais, letra nada a ver muito.
+     Os erros que você mais comete custam menos (`TypingHabits`);
+   - quanto a palavra combina com a frase (`Grammar`): que palavras costumam vir depois de quais, em conversa e em texto
+     escrito (`PhraseModel`), e que tipo de palavra cabe ali (artigo, verbo, plural...);
+   - a chance de você ter digitado certo uma palavra que ele não conhece;
    - o que você já escolheu antes para o mesmo erro (`LearnedCorrections`).
-   Antes disso, `Rewriter` procura erros na divisão das palavras: "pore xemplo", "exem plo", "acham,os". E, quando a
-   palavra seguinte fecha, palavras certas no lugar errado: "preciso de mas tempo", "isso e bom". Quem escolhe é a `Grammar`.
-   Se havia mais de uma correção possível, a palavra seguinte pode desempatar (`SpellEngine.Reconsider`): "amanhca eu".
-   O que você aceita também ensina que letras costumam sobrar, faltar ou sair trocadas (`TypingHabits`), e esses
-   erros passam a custar menos.
+   Com 92% de chance ou mais, corrige sozinho; senão, sugere. Quando a palavra seguinte chega, refaz a conta
+   (`SpellEngine.Reconsider`) e também desconfia de palavras que existem, mas não cabem ali (`SpellEngine.Doubt`):
+   "eu goto muito", "quero mas café". Antes de tudo, `Rewriter` procura erros na divisão: "pore xemplo", "acham,os".
 8. `CaretLocator`: descobre onde está o cursor na tela, e `SuggestionPopup` abre ali.
 9. Você escolhe: `TypingBuffer` calcula o que apagar e escrever, e `TextInjector` "digita" a correção.
 
@@ -109,15 +108,15 @@ e é coberto pelos testes. O resto fica em `Corretor.App`.
 
 ## Limites atuais
 
-- O contexto só funciona em português e com regras escolhidas. Para trás: "ele esta", "os menino", "ela está cansado".
-  Para a frente: "as 12:00", "as vezes eu" (`Hindsight`), "do jogos", "uma problema" (`PortugueseContext.Agree`).
+- O contexto só funciona em português, e enxerga 3 palavras para trás e 1 para a frente.
   O adjetivo é sempre só sugerido, porque "os setores público e privado" está certo.
 - Letra roubada, espaço a mais e caractere intruso são consertados em pares de palavras vizinhas, no máximo.
   Ponto colado em minúscula ("fim.agora") não é separado, porque pode ser um endereço.
-- Palavras parecidas (mas/mais, e/é, esta/está...) saem de uma lista em `Rewriter`, e só com diferença grande.
-  Muitas trocas passam em branco de propósito, para ele quase nunca mexer no que está certo.
-- A palavra seguinte só desempata se vier logo depois de um espaço, e só com vantagem grande: ele resolve cerca de
-  um terço das dúvidas. As outras continuam como sugestão.
+- De cada 10 palavras trocadas por outra que também existe, ele acha umas 5. As outras passam de propósito, para ele
+  quase nunca mexer no que está certo.
+- Em jogos (tela cheia sem bordas, ou feitos nos motores mais comuns) ele não lê nada. Dá para desligar isso em Geral.
+- Depois de 3 minutos sem digitar, ele para de acompanhar o mouse, e clicar em uma palavra errada não mostra a sugestão
+  até você voltar a digitar.
 - Reencostar em uma palavra depende de o app informar o texto em volta do cursor.
 - Palavra fechada com Tab não é corrigida, porque o campo mudou. Com Enter, só nos apps marcados em Regras por app
   (os de conversa já vêm marcados) e quando não há dúvida, porque a mensagem é enviada. Com Shift+Enter é sempre,
@@ -141,10 +140,13 @@ e é coberto pelos testes. O resto fica em `Corretor.App`.
 - Dicionário en-US (SCOWL e outros): ver `dicionarios/README_en_US.txt`.
 - WeCantSpell.Hunspell: MPL 1.1 / GPL 2.0 / LGPL 2.1.
 - `frequencia_*.txt`: adaptado do projeto FrequencyWords, de Hermit Dave (dados OpenSubtitles 2018),
-  CC BY-SA 4.0. Filtrado pelos dicionários com `ferramentas/GerarFrequencia`.
+  CC BY-SA 4.0, completado com o wordfreq, de Robyn Speer (CC BY-SA 4.0; inclui dados do Google Books Ngrams,
+  http://books.google.com/ngrams). Filtrado pelos dicionários com `ferramentas/GerarFrequencia`.
 - `concordancia.txt` e `adjetivos.txt`: gerados a partir do MorphoBr (Alencar, Rademaker e Cuconato), Apache 2.0,
   com estatísticas dos mesmos corpora abaixo.
 - `pares_pt.txt` e `nomes.txt`: extraídos dos corpora Universal Dependencies Bosque, GSD e PetroGold
   (CC BY-SA 4.0) e Porttinari (CC BY 4.0). Distribuído sob CC BY-SA 4.0.
   Todos são gerados por `ferramentas/gerar_contexto.py`.
 - `gramatica.txt`: estatísticas dos mesmos corpora, geradas por `ferramentas/gerar_gramatica.py`. CC BY-SA 4.0.
+- `frases.bin`: estatísticas dos mesmos corpora, das frases em português do Tatoeba (tatoeba.org, CC BY 2.0 FR, via
+  manythings.org/anki) e do Common Voice (Mozilla, CC0), geradas por `ferramentas/gerar_frases.py`. CC BY-SA 4.0.

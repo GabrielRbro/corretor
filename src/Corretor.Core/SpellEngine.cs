@@ -9,7 +9,8 @@ public enum Resistance { None, OnlySuggest, Ignore }
 
 /// <param name="Suggestions">Da melhor para a pior; pode estar vazia.</param>
 /// <param name="IsSure">A primeira é tão mais provável que dá para corrigir sem perguntar.</param>
-public sealed record Mistake(IReadOnlyList<string> Suggestions, bool IsSure);
+/// <param name="Chance">A chance de a primeira estar certa, de 0 a 1, quando foi preciso calcular.</param>
+public sealed record Mistake(IReadOnlyList<string> Suggestions, bool IsSure, double Chance = 0);
 
 /// <summary>
 /// Decide o que está errado e o que sugerir. Os dicionários (Hunspell) dizem se a palavra existe;
@@ -17,19 +18,23 @@ public sealed record Mistake(IReadOnlyList<string> Suggestions, bool IsSure);
 /// </summary>
 public sealed class SpellEngine
 {
-    // Quanto pesa a palavra ser rara. Com 0,08, a diferença entre a mais comum e a mais rara
-    // vale quase uma letra errada.
-    private const double RarityWeight = 0.08;
-    // Para corrigir sozinho: erro pequeno, e a segunda colocada bem atrás
-    private const double SureCost = 0.55, SureGap = 0.3, MaxSureRarity = 8, MaxAloneRarity = 9.5;
-    private const double Reach = 0.6;        // até onde uma opção ainda merece aparecer junto da primeira
+    // A conta é em logaritmos: uma letra errada inteira pesa como uma palavra e^EditWeight vezes mais rara.
+    // Números calibrados com erros simulados em 4 mil frases que o modelo nunca viu, e com erros reais.
+    private const double EditWeight = 11, OtherLanguage = 4, Name = 8, NotInList = 2;
+    private const double AccentOnly = 6;     // a favor: só faltou o acento
+    private const double Foreign = 23, ForeignLetter = 0.5; // quão raro é você usar uma palavra que não conhecemos
+    private const double SecondError = 2.5;  // contra: dois erros na mesma palavra são bem mais raros que um
+    private const double TypedRight = 4, Agreement = 2;     // a favor de uma palavra que existe: quase sempre é ela mesma
+    // A certeza para mexer sem perguntar.
+    private const double Confidence = 0.92, LaterConfidence = 0.9, DoubtConfidence = 0.9, DoubtToSuggest = 0.75;
+    private const double RarityWeight = 0.08; // só em LikelyTypo
     private const double SplitCost = 0.5;    // faltou o espaço
-    // Decidir com a palavra seguinte: quanto pesa um erro perto do sentido da frase, e a vantagem exigida.
-    // Em erros simulados, com estes números ele resolve um terço das dúvidas e acerta 96%.
-    private const double NextEdit = 11, NextGap = 6;
-    private const double SenseWeight = 0.03; // quanto a gramática pesa na ordem das sugestões
+    private const double SoundSwap = 0.2;    // "excessão"
+    private const double RareMatters = -18;
+    private const int MaxWeighed = 12;       // só as melhores passam pela gramática
+    private const double Reach = 8;          // até onde uma opção ainda merece aparecer junto da primeira
+    private const double MaxSureRarity = 8, MaxAloneRarity = 9.5;
     private const double MaxTypoRarity = 7; // umas 6 mil palavras mais comuns
-    private const double OtherLanguage = 0.35, Name = 0.4, NotInList = 1.2;
 
     private readonly WordList _pt, _en;
     private readonly FrequencyList _ptWords, _enWords;
@@ -60,7 +65,7 @@ public sealed class SpellEngine
         var ptWords = Task.Run(() => new FrequencyList(Path.Combine(folder, "frequencia_pt.txt")));
         var enWords = Task.Run(() => new FrequencyList(Path.Combine(folder, "frequencia_en.txt")));
         var context = Task.Run(() => new PortugueseContext(folder));
-        var grammar = Task.Run(() => new Grammar(Path.Combine(folder, "gramatica.txt"), ptWords.Result));
+        var grammar = Task.Run(() => new Grammar(folder, ptWords.Result));
         Task.WaitAll(pt, en, ptWords, enWords, context, grammar);
         return new SpellEngine(pt.Result, en.Result, ptWords.Result, enWords.Result, personal, learned, habits ?? new TypingHabits(null), context.Result, grammar.Result,
             File.ReadLines(Path.Combine(folder, "nomes.txt")).ToDictionary(n => n, StringComparer.OrdinalIgnoreCase));
@@ -111,41 +116,90 @@ public sealed class SpellEngine
             return new(accented, mayAutoCorrect && char.IsLower(word[0]) && (IsCommon(accented[0]) || NameCase(accented[0]) is not null));
         }
 
-        var ranked = Rank(word, previous, out bool onlyByContext);
-        string? best = ranked.Count > 0 ? ranked[0].Word : null;
+        var options = Weigh(word, previous);
+        string? best = options.Count > 0 ? options[0].Word : null;
 
         // Começa com maiúscula e não se parece com nada: deve ser um nome
         bool capitalized = char.IsUpper(word[0]) && !word.All(char.IsUpper);
-        double cost = best is null ? double.MaxValue : EditCost.Between(word, best);
-        if (capitalized && cost > 0.5) return null;
+        if (capitalized && (best is null || options[0].Cost > 0.5)) return null;
 
-        return new(ranked.Take(max).Select(r => r.Word).ToList(), mayAutoCorrect && IsSure());
-
-        bool IsSure()
-        {
-            if (best is null) return false;
-            if (_learned.Count(word, best) >= 2 || Classics.ContainsKey(word)) return true;
-            // Só faltou acento, e a segunda opção exige trocar letras: "joao" é "joão", por mais comum que "jogo" seja
-            bool alone = ranked.Count == 1 || ranked[1].Score - ranked[0].Score >= SureGap
-                || cost <= 0.3 && EditCost.Between(word, ranked[1].Word) >= 0.5;
-            // "Peña" e "Jose" podem ser nomes: com maiúscula, só quando falta acento em palavra bem comum
-            if (capitalized && (cost > 0.3 || !word.All(char.IsAscii))) return false;
-            // Quando sobra uma opção só, ela quase sempre é a certa, mesmo com um erro maior, e mais ainda em
-            // palavra longa. Palavras curtas não: "ds" pode ser "de" ou "dos". O acento esquecido não conta contra.
-            double letters = EditCost.OfLetters(word, best, _habits);
-            if (ranked.Count == 1 && !onlyByContext && word.Length >= 4 && letters <= MaxAloneCost(word.Length) && word.All(char.IsLower)
-                && (best.Contains(' ')
-                    // "porexemplo" sim; "supersecretário" pode ser palavra de verdade
-                    ? best.Split(' ').Any(p => p.Length == 1 || _ptWords.Rarity(p) < 4) && best.Split(' ').All(p => p.Length == 1 || _ptWords.Rarity(p) < 6.5)
-                    : _ptWords.Rarity(best) < MaxAloneRarity || _enWords.Rarity(best) < MaxAloneRarity
-                        || word.Length >= LongWord && (_ptWords.Contains(best) || _enWords.Contains(best)))) return true;
-            return alone && (word.Length >= 3 || cost <= 0.15) && cost <= SureCost && !best.Contains(' ') && !best.Contains('-')
-                && (IsCommon(best) || cost <= 0.3 && (_ptWords.Contains(best) || _enWords.Contains(best)));
-        }
+        return new(options.Take(max).Select(r => r.Word).ToList(), mayAutoCorrect && best is not null && IsSure(word, options[0], capitalized, Confidence),
+            best is null ? 0 : options[0].Chance);
     }
 
-    private const int LongWord = 8;
-    private static double MaxAloneCost(int length) => length >= LongWord ? 1.5 : length >= 6 ? 1.25 : 1.1;
+    /// <param name="Cost">O tamanho do erro, de 0 a uns 2.</param>
+    /// <param name="Chance">De 0 a 1, contando a chance de a palavra estar certa e nós não a conhecermos.</param>
+    private readonly record struct Option(string Word, double Cost, double Score, double Chance);
+
+    private bool IsSure(string word, Option best, bool capitalized, double confidence)
+    {
+        if (_learned.Count(word, best.Word) >= 2 || Classics.ContainsKey(word)) return true;
+        // "Peña" e "Jose" podem ser nomes: com maiúscula, só quando falta acento em palavra bem comum
+        if (capitalized && (best.Cost > 0.3 || !word.All(char.IsAscii))) return false;
+        // Compostos e siglas: palpite demais para mexer sem perguntar
+        if (best.Word.Contains('-') || word.Length < 2 || word.Skip(1).Any(char.IsUpper)) return false;
+        // Um nome parecido não serve para adivinhar: "adonis" não é "addons"
+        if (char.IsLower(word[0]) && char.IsUpper(best.Word[0]) && best.Cost > 0.3) return false;
+        if (IsDerived(word)) return false;
+        return best.Chance >= confidence;
+    }
+
+    // "problemão", "joguinho", "rapidão": palavras que todo mundo inventa na hora
+    private static readonly string[] Suffixes = ["zinho", "zinha", "zinhos", "zinhas", "zão", "inho", "inha", "inhos", "inhas", "ão", "ões", "aço", "íssimo", "íssima", "mente"];
+
+    private bool IsDerived(string word)
+    {
+        foreach (string suffix in Suffixes)
+            if (word.Length >= suffix.Length + 3 && word.EndsWith(suffix, StringComparison.Ordinal))
+            {
+                string stem = word[..^suffix.Length];
+                foreach (string end in (string[])["", "a", "o", "e"])
+                    if (_ptWords.Rarity(stem + end) < MaxAloneRarity) return true;
+            }
+        return false;
+    }
+
+    // Palavras certas que até quem escreve bem troca. Confundir estas custa menos que errar uma letra.
+    private const double Confusion = 0.05;
+    private const double SilentR = 0.1, ForgotAccent = 2.5;
+    private static readonly string[][] Confused =
+    [
+        ["mas", "mais"], ["nos", "nós"], ["a", "há", "à"], ["as", "às"], ["e", "é"], ["da", "dá"], ["esta", "está"], ["la", "lá"],
+        ["traz", "trás"], ["mal", "mau"], ["sem", "cem"], ["tem", "têm"], ["vem", "vêm"], ["pais", "país"], ["por", "pôr"],
+        ["vez", "fez", "ves"], ["mudo", "mundo"], ["analise", "análise"], ["pratica", "prática"], ["critica", "crítica"], ["publica", "pública"],
+        ["secretaria", "secretária"], ["sabia", "sábia"], ["historia", "história"], ["numero", "número"],
+    ];
+
+    private static IEnumerable<string> ConfusedWith(string word) => Confused.Where(g => g.Contains(word)).SelectMany(g => g).Where(w => w != word);
+
+    // Jeito de falar, não erro: "pra" não vira "para"
+    private static readonly HashSet<string> Spoken = new(StringComparer.OrdinalIgnoreCase)
+        { "pra", "pro", "pras", "pros", "tá", "tô", "tão", "tava", "tavam", "cê", "né", "num", "numa", "dum", "duma" };
+
+    /// <summary>
+    /// A palavra existe, mas outra quase igual faz muito mais sentido ali: "eu goto muito", "quero mas café",
+    /// "ele esta aqui". A palavra seguinte é que dá a certeza.
+    /// </summary>
+    /// <param name="text">O que foi digitado, terminando na palavra seguinte à duvidosa.</param>
+    private Hindsight.Fix? Doubt(string text)
+    {
+        int next = text.Length;
+        while (next > 0 && char.IsLetter(text[next - 1])) next--;
+        if (next == text.Length || next < 2 || text[next - 1] != ' ') return null;
+        int start = next - 1;
+        while (start > 0 && char.IsLetter(text[start - 1])) start--;
+        if (start == next - 1 || start > 0 && !char.IsWhiteSpace(text[start - 1])
+            || start > 1 && text[start - 2] == '-') return null; // "colocá - la"
+
+        string typed = text[start..(next - 1)], word = typed.ToLowerInvariant(), after = text[next..].ToLowerInvariant();
+        if (typed.Skip(1).Any(char.IsUpper) || char.IsUpper(typed[0]) && SentenceStart.At(text, start) == StartKind.None) return null;
+        if (Spoken.Contains(word) || IsInformal(word) || _personal.Contains(word) || !_pt.Check(word) || NameCase(word) is not null || !Exists(after)) return null;
+
+        return Weigh(word, WordExtractor.Previous(text, start, PortugueseContext.Words, commas: true), after, exists: true) is [var best, ..]
+            && best.Chance >= DoubtToSuggest && !Spoken.Contains(best.Word)
+            // "isso e aquilo": o "e" certo é comum demais para o mesmo limite
+            ? new Hindsight.Fix(start, typed, [MatchCase(best.Word, typed)], best.Chance >= (word == "e" ? 0.94 : DoubtConfidence), $"{word} {after}") : null;
+    }
 
     private Mistake? FindAtStart(string word, IReadOnlyList<string> previous, int max)
     {
@@ -154,8 +208,8 @@ public sealed class SpellEngine
         // Mas "Kowalczyk ligou" ainda é um nome
         if (mistake.Suggestions.Count == 0 || EditCost.Between(word, mistake.Suggestions[0]) > 0.9) return null;
         // Quem já pôs acento sabe o que escreveu: "Thaís" e "Corrêa" são nomes
-        return new(mistake.Suggestions.Select(s => MatchCase(s, word)).ToList(), mistake.IsSure && word.All(char.IsAscii)
-            && !mistake.Suggestions[0].Contains(' '));
+        return new(mistake.Suggestions.Select(s => MatchCase(s, word)).ToList(), mistake.IsSure && word.All(char.IsAscii) && EditCost.Between(word, mistake.Suggestions[0]) <= 0.5
+            && !mistake.Suggestions[0].Contains(' '), mistake.Chance);
     }
 
     // Marcas com maiúscula no meio
@@ -273,115 +327,145 @@ public sealed class SpellEngine
         // A palavra existe, só não combina com o texto: a correção é uma só, sem chutes
         bool inPt = Pt(word), inEn = En(word);
         if (inPt || inEn) return ContextFix(word, inPt, inEn) is { } fix ? [fix] : [];
-        return Rank(word, previous ?? [], out _).Take(max).Select(r => r.Word).ToList();
+        return Weigh(word, previous ?? []).Take(max).Select(r => r.Word).ToList();
     }
 
-    /// <param name="onlyByContext">O contexto descartou uma opção tão parecida com o digitado quanto a primeira: há dúvida, mesmo que só sobre uma.</param>
-    private List<(string Word, double Score)> Rank(string word, IReadOnlyList<string> previous, out bool onlyByContext)
+    /// <summary>
+    /// As correções possíveis, da mais provável para a menos. Junta três perguntas: quão fácil é errar assim, quanto a
+    /// palavra combina com a frase, e se o que você digitou não seria uma palavra certa que não conhecemos.
+    /// </summary>
+    /// <param name="next">A palavra seguinte, quando já se sabe.</param>
+    private List<Option> Weigh(string word, IReadOnlyList<string> previous, string? next = null, bool exists = false)
     {
-        onlyByContext = false;
-        string typed = word.ToLowerInvariant();
+        string typed = word.ToLowerInvariant(), bare = EditCost.RemoveAccents(typed);
         // Palavra curta aceita menos erro: com duas trocas, qualquer coisa vira qualquer coisa
-        double maxEdit = Math.Clamp(typed.Length * 0.4, 0.9, 2.2);
-        var scores = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
+        double maxEdit = exists ? 0.85 : Math.Clamp(typed.Length * 0.4, 0.9, 2.2);
+        bool portuguese = CurrentLanguage == Language.Portuguese;
+        // Custo do erro e o que pesa contra, fora a frase
+        var found = new Dictionary<string, (double Cost, double Against)>(StringComparer.OrdinalIgnoreCase);
 
-        double ptPenalty = CurrentLanguage == Language.Portuguese ? 0 : OtherLanguage;
-        double enPenalty = OtherLanguage - ptPenalty;
-
-        if (UsePortuguese && Classics.TryGetValue(typed, out string? classic)) Offer(classic, 0);
-        foreach (var (s, swaps) in SoundAlikes(typed))
-            if (Pt(s) && !IsMissingAccent(s)) Offer(s, swaps * 0.2 + RarityCost(_ptWords, s) + ptPenalty);
-        if (UsePortuguese) FromList(_ptWords, ptPenalty);
-        if (UseEnglish) FromList(_enWords, enPenalty);
+        if (UsePortuguese && Classics.TryGetValue(typed, out string? classic)) Offer(classic, 0, 0);
+        if (!exists) foreach (var (s, swaps) in SoundAlikes(typed))
+            if (Pt(s) && !IsMissingAccent(s)) Offer(s, swaps * SoundSwap, 0);
+        if (UsePortuguese) FromList(_ptWords);
+        if (exists)
+        {
+            foreach (string s in ConfusedWith(typed))
+                // Esquecer o acento é o caso mais comum; mas "isso e aquilo" e "a" estão certos quase sempre
+                Offer(s, typed.Length > 1 ? Confusion : 0.15, typed.Length > 1 && typed != "as" && typed == bare && EditCost.RemoveAccents(s) == bare ? -ForgotAccent : 0);
+            // "tem que vê", "vai faze", "vou da uma olhada": o R final some na fala
+            if ("aáeêiíoô".Contains(typed[^1]) && bare + "r" is var verb && _ptWords.Contains(verb)) Offer(verb, SilentR, 0);
+        }
+        if (UseEnglish && !exists) FromList(_enWords);
         foreach (string own in _personal.Words)
-            if (EditCost.Between(typed, own, _habits) is var cost && cost <= Math.Min(maxEdit, 1.2)) Offer(own, cost);
+            if (EditCost.Between(typed, own, _habits) is var cost && cost <= Math.Min(maxEdit, 1.2)) Offer(own, cost, 0);
+        foreach (string s in _learned.For(typed))
+            if (s != typed) Offer(s, EditCost.Between(typed, s, _habits), -6 - 2 * _learned.Count(typed, s));
 
         // Faltou o espaço: "porexemplo", "euacho"
-        if (CurrentLanguage == Language.Portuguese && typed.All(char.IsLetter))
+        if (portuguese && !exists && typed.All(char.IsLetter))
             for (int i = 1; i < typed.Length; i++)
-                if (Piece(typed[..i]) is { } a && Piece(typed[i..]) is { } b 
+                if (Piece(typed[..i]) is { } a && Piece(typed[i..]) is { } b
                     && (a == "não" || !Pt($"{a}-{b}"))) // o dicionário aceita "não-" com qualquer palavra
-                    Offer($"{a} {b}", SplitCost + EditCost.Between(typed, a + b) + RarityWeight * Math.Max(PieceRarity(a), PieceRarity(b)));
+                    Offer($"{a} {b}", SplitCost + EditCost.Between(typed, a + b), 0);
 
-        // Nada convincente entre as comuns: pode ser uma palavra rara, então pergunta ao Hunspell
-        if (scores.Count == 0 || scores.Values.Min() > 1.4)
+        // Palavras raras e flexões que não estão entre as mais usadas: um erro só, conferido no dicionário.
+        // São centenas de consultas, então só se nenhuma das usadas convence; senão, as raras não mudariam nada.
+        if (UsePortuguese && !exists && typed.Length >= 4 && !found.Any(f => Before(f) > RareMatters))
+            foreach (string s in OneEditAway(typed))
+                if (!found.ContainsKey(s) && _pt.Check(s) && !HasPronoun(s)) Offer(s, EditCost.Between(typed, s, _habits), NotInList);
+
+        // Só falta o acento ou o hífen: não é coincidência, por mais rara que seja a palavra ("executavel")
+        foreach (string s in found.Keys.Where(s => typed == bare && typed.Length >= 4 && !exists && EditCost.RemoveAccents(s.ToLowerInvariant()).Replace("-", "") == bare).ToList())
+            found[s] = (found[s].Cost, found[s].Against - AccentOnly);
+
+        if (found.Count == 0) return [];
+
+        var context = portuguese ? _grammar.After(previous.Take(PortugueseContext.Words).Reverse()) : null;
+        string[] following = next?.Split(' ') ?? [];
+        var weighed = found.Select(f => (Word: f.Key, f.Value.Cost, Score: Before(f)))
+            .OrderByDescending(o => o.Score).Take(MaxWeighed)
+            .Select(o => (o.Word, o.Cost, Score: InPhrase(o.Word) - EditWeight * o.Cost - found[o.Word].Against - (o.Cost < 0.8 ? 0 : SecondError * Math.Max(0, EditCost.Errors(typed, o.Word).Count - 1))))
+            .OrderByDescending(o => o.Score).ToList();
+
+        // Quanto maior a palavra, mais coincidência seria ela estar tão perto de outra sem ser um erro
+        double foreign = exists ? _grammar.Continue(context!, [typed, .. following]) + TypedRight : -Foreign - ForeignLetter * typed.Length + Following(typed);
+        double top = Math.Max(weighed[0].Score, foreign);
+        double all = Math.Exp(foreign - top) + weighed.Sum(o => Math.Exp(o.Score - top));
+        return weighed.Where(o => o.Score >= weighed[0].Score - Reach)
+            .Select(o => new Option(MatchCase(o.Word, word), o.Cost, o.Score, Math.Exp(o.Score - top) / all)).ToList();
+
+        // A conta sem olhar a frase
+        double Before(KeyValuePair<string, (double Cost, double Against)> f) => Math.Log(Alone(f.Key)) - EditWeight * f.Value.Cost - f.Value.Against;
+
+        bool OnlyOther(string s) => portuguese ? !_ptWords.Contains(s) && _enWords.Contains(s) && !_personal.Contains(s) && !_pt.Check(s)
+            : !_enWords.Contains(s) && !_personal.Contains(s);
+
+        double Alone(string s)
         {
-            if (UsePortuguese) FromHunspell(_pt, ptPenalty);
-            if (UseEnglish) FromHunspell(_en, enPenalty);
+            double chance = s.Contains(' ') ? s.Split(' ').Aggregate(1.0, (c, p) => c * (_ptWords.Chance(p) + 2e-8)) : (portuguese != OnlyOther(s) ? _ptWords : _enWords).Chance(s) + 2e-8;
+            return OnlyOther(s) ? chance * Math.Exp(-OtherLanguage) : chance;
         }
 
-        // Entre as parecidas, ganha a que combina com o que veio antes: "as casas bonits" -> "bonitas"
-        List<string> close = [];
-        if (previous.Count > 0 && CurrentLanguage == Language.Portuguese && scores.Count > 0)
+        double InPhrase(string s)
         {
-            double limitBefore = scores.Values.Min() + Reach;
-            close = scores.Where(s => s.Value <= limitBefore).Select(s => s.Key).ToList();
-            foreach (string s in scores.Keys.ToList()) scores[s] += _context.Cost(s, previous);
-            List<string> before = [.. previous.Take(PortugueseContext.Words).Reverse()];
-            var sense = scores.OrderBy(s => s.Value).Take(12).ToDictionary(s => s.Key,
-                s => _grammar.Score([.. before, .. s.Key.ToLowerInvariant().Split(' ')], before.Count));
-            double top = sense.Values.DefaultIfEmpty().Max();
-            foreach (var (s, score) in sense) scores[s] += SenseWeight * (top - score);
+            if (context is null) return Math.Log(Alone(s));
+            string lower = s.ToLowerInvariant();
+            if (OnlyOther(s)) return Math.Log(Alone(s)) + Following(lower);
+            return _grammar.Continue(context, [.. lower.Split(' '), .. following]) - (previous.Count > 0 && !exists ? Agreement * _context.Cost(s, previous) : 0);
         }
 
-        // O que você já escolheu antes para este erro vem na frente
-        foreach (string s in _learned.For(typed))
-            if (s != typed) Offer(s, -_learned.Count(typed, s));
+        // A parte que é da palavra seguinte, para quem não passa pela gramática
+        double Following(string s) => context is null || following.Length == 0 ? 0
+            : _grammar.Continue(context, [s, .. following]) - _grammar.Continue(context, [s]);
 
-        if (scores.Count == 0) return [];
+        string? Piece(string s) => s.Length > 1 ? (WellWritten(s) is { } w && _ptWords.Rarity(w) < (s.Length == 2 ? 6 : 8) ? w : null) : s is "e" or "o" or "a" or "é" ? s : null;
 
-        // Só falta o acento: "suino" é "suíno" antes de ser "sino", e "comocao" é "comoção" antes de "como cão"
-        string bare = EditCost.RemoveAccents(typed);
-        if (typed == bare && UsePortuguese && scores.Values.Min() is >= 0 and var first)
+        void FromList(FrequencyList list)
         {
-            string? accented = scores.Keys.Where(s => s.Length == typed.Length && EditCost.RemoveAccents(s.ToLowerInvariant()) == bare
-                && (s.Length >= 5 || _ptWords.Rarity(s) < MaxAloneRarity)).MinBy(s => scores[s]);
-            // "delacao": a palavra pode ser rara demais para estar entre as mais usadas
-            if (accented is null && typed.Length >= 6 && !_en.Check(typed))
-                accented = OneAccentAway(typed).SelectMany(s => OneAccentAway(s).Prepend(s)).FirstOrDefault(Pt);
-            if (accented is not null) scores[accented] = Math.Min(scores.GetValueOrDefault(accented, first), first - 0.01);
-        }
-
-        double limit = Math.Max(scores.Values.Min(), 0) + Reach;
-        if (close.Count > 1)
-        {
-            string top = scores.MinBy(s => s.Value).Key;
-            double cost = EditCost.Between(typed, top, _habits);
-            onlyByContext = close.Any(s => s != top && scores[s] > limit && EditCost.Between(typed, s, _habits) <= cost + 0.05);
-        }
-        return scores.Where(s => s.Value <= limit).OrderBy(s => s.Value).Select(s => (MatchCase(s.Key, word), s.Value)).ToList();
-
-        string? Piece(string s) => s.Length > 1 ? (WellWritten(s) is { } w && PieceRarity(w) < (s.Length == 2 ? 6 : 8) ? w : null) : s is "e" or "o" or "a" or "é" ? s : null;
-        double PieceRarity(string s) => s.Length == 1 ? 0 : _ptWords.Rarity(s) ?? 99;
-
-        void FromList(FrequencyList list, double penalty)
-        {
-            string plain = EditCost.RemoveAccents(typed);
-            uint letters = EditCost.LettersOf(plain);
+            uint letters = EditCost.LettersOf(bare);
+            (int length, int different) = exists ? (1, 2) : (3, 4); // um erro só muda uma ou duas letras
             foreach (var entry in list.Entries)
             {
-                if (Math.Abs(entry.Plain.Length - plain.Length) > 3 || EditCost.DifferentLetters(entry.Letters, letters) > 4) continue;
-                double cost = EditCost.Between(typed, entry.Word, _habits);
+                if (Math.Abs(entry.Plain.Length - bare.Length) > length || EditCost.DifferentLetters(entry.Letters, letters) > different) continue;
+                double cost = EditCost.Between(typed, bare, entry.Lower, entry.Plain, maxEdit, _habits);
                 if (cost > maxEdit || (list == _ptWords && IsMissingAccent(entry.Word))) continue;
-                Offer(entry.Word, cost + entry.Rarity * RarityWeight + penalty + (entry.IsName ? Name : 0));
+                if (entry.IsName && portuguese && list == _enWords && cost > 0.3) continue; // "horaio" não é "Horatio"
+                Offer(entry.Word, cost, entry.IsName ? cost > 0.3 ? Name : Name / 2 : 0);
             }
         }
 
-        void FromHunspell(WordList list, double penalty)
-        {
-            foreach (string s in list.Suggest(typed))
-            {
-                double cost = EditCost.Between(typed, s, _habits);
-                // Nomes e siglas que ninguém usa ("Aoí", "ASMR") só atrapalham
-                if (cost <= maxEdit && !s.Any(char.IsUpper)) Offer(s, cost + NotInList + penalty);
-            }
-        }
-
-        void Offer(string s, double score)
+        void Offer(string s, double cost, double against)
         {
             if (s.Equals(typed, StringComparison.OrdinalIgnoreCase)) return;
-            if (!scores.TryGetValue(s, out double old) || score < old) scores[s] = score;
+            if (!found.TryGetValue(s, out var old) || EditWeight * cost + against < EditWeight * old.Cost + old.Against) found[s] = (cost, against);
         }
+    }
+
+    private const string Letters = "abcdefghijlmnopqrstuvxzçãõáéíóúâêô-";
+
+    // "horai-os", "complete-a": o dicionário aceita pronome em qualquer verbo, mas ninguém quis dizer isso
+    private static bool HasPronoun(string word) => word.LastIndexOf('-') is > 0 and var i
+        && word[(i + 1)..] is "a" or "o" or "as" or "os" or "la" or "lo" or "las" or "los" or "na" or "no" or "nas" or "nos" or "me" or "te" or "se" or "lhe" or "lhes" or "vos" or "es";
+
+    /// <summary>Tudo que está a uma letra de distância, ou a até dois acentos.</summary>
+    private static HashSet<string> OneEditAway(string word)
+    {
+        var all = new HashSet<string>();
+        for (int i = 0; i <= word.Length; i++)
+        {
+            string left = word[..i], right = word[i..];
+            foreach (char c in Letters)
+            {
+                all.Add(left + c + right);
+                if (right.Length > 0) all.Add(left + c + right[1..]);
+            }
+            if (right.Length > 0) all.Add(left + right[1..]);
+            if (right.Length > 1) all.Add(left + right[1] + right[0] + right[2..]);
+        }
+        foreach (string s in OneAccentAway(word)) all.UnionWith(OneAccentAway(s));
+        all.Remove(word);
+        return all;
     }
 
     /// <summary>
@@ -401,13 +485,7 @@ public sealed class SpellEngine
         }
         if (Exists(lower)) return null;
 
-        List<string> before = [.. previous.Take(PortugueseContext.Words).Reverse()];
-        var options = Rank(lower, previous, out _)
-            .Select(r => (r.Word, Score: _grammar.Score([.. before, .. r.Word.ToLowerInvariant().Split(' '), .. next.Split(' ')], before.Count)
-                - NextEdit * EditCost.Between(lower, r.Word, _habits)))
-            .OrderByDescending(r => r.Score).ToList();
-        return options.Count > 1 && options[0].Score - options[1].Score >= NextGap && EditCost.OfLetters(lower, options[0].Word, _habits) <= MaxAloneCost(LongWord)
-            ? MatchCase(options[0].Word, word) : null;
+        return Weigh(lower, previous, next) is [var best, ..] && IsSure(lower, best, capitalized: false, LaterConfidence) ? MatchCase(best.Word, word) : null;
     }
 
     /// <summary>A correção ficou: conta que tipo de erro de dedo foi.</summary>
@@ -468,7 +546,7 @@ public sealed class SpellEngine
     {
         if (CurrentLanguage != Language.Portuguese) return null;
         return WithResistance(Hindsight.Find(text, closed)
-            ?? (closed ? _context.Agree(text, w => NameCase(w) is not null) ?? _rewriter.Confusion(text) : null));
+            ?? (closed ? _context.Agree(text, w => NameCase(w) is not null) ?? Doubt(text) : null));
     }
 
     public Resistance ResistanceOf(string word)
@@ -484,9 +562,6 @@ public sealed class SpellEngine
 
     /// <summary>Você deixou a correção passar: desconta uma recusa antiga.</summary>
     public void Keep(string word) => _learned.Decrease(word, word);
-
-    private static double RarityCost(FrequencyList list, string word) =>
-        list.Rarity(word) is { } rarity ? rarity * RarityWeight : NotInList;
 
     // Abreviações e gírias de conversa, que nenhum dicionário tem
     private static readonly HashSet<string> Informal = new(StringComparer.OrdinalIgnoreCase)

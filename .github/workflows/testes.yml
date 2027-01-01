@@ -19,7 +19,7 @@ jobs:
         shell: bash
         run: >
           dotnet publish src/Corretor.App -c Release -r win-x64 --self-contained
-          -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true
+          -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:PublishReadyToRun=true
           -p:DebugType=none "-p:Repositorio=$GITHUB_REPOSITORY" -o publicado
       - name: Abrir o programa e ver se continua de pé
         shell: pwsh
@@ -38,6 +38,13 @@ jobs:
           Stop-Process $p
       - name: Digitar de verdade com ele aberto
         run: dotnet run -c Release --project tests/Corretor.Windows -- publicado/Corretor.exe
+      - name: Comparar o peso com a versão publicada
+        shell: pwsh
+        run: |
+          Invoke-WebRequest "https://github.com/$env:GITHUB_REPOSITORY/releases/latest/download/Corretor-win-x64.zip" -OutFile publicada.zip
+          Expand-Archive publicada.zip publicada
+          'PUBLICADA'; dotnet run -c Release --project tests/Corretor.Windows -- --medir publicada/Corretor.exe
+          'NOVA'; dotnet run -c Release --project tests/Corretor.Windows -- --medir publicado/Corretor.exe
       - name: Instalar, abrir e desinstalar
         shell: pwsh
         run: |

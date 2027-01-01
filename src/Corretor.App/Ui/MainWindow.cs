@@ -147,6 +147,8 @@ internal sealed class MainWindow : Form
                 Switch(s.SmartSpace, v => s.SmartSpace = v)),
             new(_theme, "Português", "Dicionário do Brasil, com concordância pelas palavras vizinhas.", pt),
             new(_theme, "Inglês", "Funciona junto com o português, no mesmo texto.", en),
+            new(_theme, "Pausar em jogos", "Em jogos, ele não lê as teclas nem acompanha o mouse. Desligue se você conversa pelo chat do jogo.",
+                Switch(s.PauseInGames, v => s.PauseInGames = v)),
             new(_theme, "Abrir com o Windows", "Começa direto no ícone ao lado do relógio.",
                 new Toggle(_theme, Settings.StartsWithWindows, v => Settings.StartsWithWindows = v)),
         ];

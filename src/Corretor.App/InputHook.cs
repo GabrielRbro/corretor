@@ -10,7 +10,7 @@ namespace Corretor.App;
 /// sistema inteiro, e remove em silêncio um hook que demora. Por isso aqui só traduzimos
 /// a tecla e entregamos adiante: a ortografia roda em outra thread.
 /// </summary>
-internal sealed class InputHook(PopupState popup, Action<WorkItem> post, Func<nint, bool, bool> correctsBeforeLine)
+internal sealed class InputHook(PopupState popup, Action<WorkItem> post, Func<nint, bool, bool> correctsBeforeLine, Func<nint, bool> shouldRest)
 {
     private readonly KeyTranslator _translator = new();
     private readonly HashSet<uint> _swallowed = [];
@@ -40,25 +40,54 @@ internal sealed class InputHook(PopupState popup, Action<WorkItem> post, Func<ni
     private bool _smartSpace, _canUndo;
     private uint _threadId;
 
+    // Com o hook do mouse ligado, o Windows espera por nós a cada movimento. Só serve para saber se um clique
+    // mudou o cursor de lugar, então só fica ligado enquanto você está escrevendo.
+    private static readonly TimeSpan MouseRest = TimeSpan.FromMinutes(3);
+    private const int MouseCheck = 20_000; // ms
+    private nint _mouseHook, _module;
+    private nuint _mouseTimer;
+    private Native.HookProc? _onMouse;
+    private bool _resting;
+
     /// <summary>Bloqueia até <see cref="Stop"/>. Hooks deste tipo exigem um loop de mensagens na thread.</summary>
     public void Run()
     {
         _threadId = Native.GetCurrentThreadId();
         // As variáveis mantêm os delegates vivos: se o GC os coletasse, o Windows chamaria memória liberada
-        Native.HookProc keyboard = OnKeyboard, mouse = OnMouse;
-        nint module = Native.GetModuleHandleW(null);
+        Native.HookProc keyboard = OnKeyboard;
+        _onMouse = OnMouse;
+        _module = Native.GetModuleHandleW(null);
 
-        nint keyboardHook = Install(Native.WH_KEYBOARD_LL, keyboard, module);
-        nint mouseHook = Install(Native.WH_MOUSE_LL, mouse, module);
+        nint keyboardHook = Install(Native.WH_KEYBOARD_LL, keyboard, _module);
 
         while (Native.GetMessageW(out var message, 0, 0, 0) > 0)
             if (message.message == Native.WM_APP) RunInjection();
+            else if (message.message == Native.WM_TIMER && (nuint)message.wParam == _mouseTimer) CheckMouse();
             else if (message.message is WM_RELEASE or Native.WM_TIMER) ReleaseHeld();
 
         Native.UnhookWindowsHookEx(keyboardHook);
-        Native.UnhookWindowsHookEx(mouseHook);
+        StopMouse();
         GC.KeepAlive(keyboard);
-        GC.KeepAlive(mouse);
+    }
+
+    private void WatchMouse()
+    {
+        if (_mouseHook != 0) return;
+        _mouseHook = Native.SetWindowsHookExW(Native.WH_MOUSE_LL, _onMouse!, _module, 0);
+        _mouseTimer = Native.SetTimer(0, 0, MouseCheck, 0);
+    }
+
+    private void CheckMouse()
+    {
+        if (SinceLastKey() > MouseRest || shouldRest(Native.GetForegroundWindow())) StopMouse();
+    }
+
+    private void StopMouse()
+    {
+        if (_mouseHook == 0) return;
+        Native.UnhookWindowsHookEx(_mouseHook);
+        Native.KillTimer(0, _mouseTimer);
+        (_mouseHook, _mouseTimer) = (0, 0);
     }
 
     /// <summary>
@@ -158,6 +187,26 @@ internal sealed class InputHook(PopupState popup, Action<WorkItem> post, Func<ni
         {
             _held.Enqueue((key, wParam is Native.WM_KEYUP or Native.WM_SYSKEYUP));
             return 1;
+        }
+
+        // Pausado ou em um jogo: a tecla passa direto
+        if (!_writing && _swallowed.Count == 0)
+        {
+            nint front = Native.GetForegroundWindow();
+            if (shouldRest(front))
+            {
+                if (!_resting)
+                {
+                    _resting = true;
+                    _smartSpace = _canUndo = false;
+                    _translator.Reset();
+                    StopMouse();
+                    PostKey(new KeyInput(KeyKind.Break), front); // fecha a sugestão e esquece a palavra
+                }
+                return Native.CallNextHookEx(0, code, wParam, lParam);
+            }
+            _resting = false;
+            WatchMouse();
         }
 
         if (key.vkCode == Native.VK_RETURN && key.dwExtraInfo != TextInjector.ReplaySignature && wParam == Native.WM_KEYDOWN
