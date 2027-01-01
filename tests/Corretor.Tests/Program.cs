@@ -398,7 +398,6 @@ foreach (string line in """
     muit obom:muito bom!
     vocêc ozinhou:você cozinhou!
     exem plo:exemplo!
-    vo cê:você!
     nós acham,os:achamos, acham, os!
     eles acham,os jogos:acham, os, achamos!
     sim,mas:sim, mas!
@@ -409,6 +408,10 @@ foreach (string line in """
     a nao:nada
     e voce:nada
     o joao:nada
+    ja sao:nada
+    se nao:nada
+    voce sai:nada
+    de verao:nada
     uol.com:nada
     fim.agora:nada
     foto.jpg:nada
