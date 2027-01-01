@@ -451,7 +451,6 @@ foreach (string line in """
     dois pais presentes:nada
     não quero mais nada:nada
     pai e mãe:nada
-    esse jogo e muito:é
     pode manda a:mandar
     quero casa nova:nada
     ele manda a:nada
@@ -538,6 +537,11 @@ Equal("diário volta do arquivo", "Rewritten Undone", string.Join(" ", new Error
 Equal("diário em texto", "nao  →  não, e você desfez   (a [nao] sei)", ErrorDiary.ToText([diary.All[1]]));
 diary.Remove(diary.All);
 Equal("apagar o diário apaga o arquivo", "False", File.Exists(diaryPath).ToString());
+
+// Quem não põe acento em nada também não pôs no "é"; quem põe sempre quis dizer "e" mesmo
+foreach (string w in "nao voce ja tambem".Split(' ')) engine.FindMistake(w);
+Equal("sem acentos: esse jogo e muito", "é", engine.InHindsight("esse jogo e muito", closed: true) is { IsSure: true } drop ? drop.Rights[0] : "nada");
+Equal("sem acentos: pai e mãe", "nada", engine.InHindsight("pai e mãe", closed: true)?.Rights[0] ?? "nada");
 
 // Nomes próprios não passam na frente de palavra comum
 foreach (var (typed, right) in new[] { ("eltras", "letras"), ("letars", "letras"), ("lertas", "letras"), ("nechia", "enchia") })
