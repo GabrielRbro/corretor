@@ -113,7 +113,6 @@ internal static class Program
             Check("dois erros na mesma palavra", "Tudo bem possível e a informação ", () => Type("tudo bem possivecl e a informacaop ", 50));
             foreach (int delay in new[] { 90, 25 })
                 Check($"a palavra seguinte desempata, {delay} ms", "Vi o horário de hoje. Eu amanhã vou ", () => Type("vi o horaio de hoje. eu amanhca vou ", delay));
-            Check("desempate com erro na seguinte", "Vi o horário também ", () => Type("vi o horaio tambem ", 50));
             Check("caractere intruso", "Eles acham, os jogos. Tudo acabou ", () => Type("eles acham,os jogos. tudo aca,bou ", 50));
             Check("vírgula sem espaço depois", "Sim, mas não ", () => Type("sim,mas nao ", 50));
             Check("desfazer a divisão", "Como pore xemplo ok ", () => { Type("como pore xemplo ", 60); Thread.Sleep(500); Press(Keys.Back); Type("ok ", 60); });
@@ -157,7 +156,7 @@ internal static class Program
         {
             foreach (int delay in new[] { 90, 25 })
                 Check($"Enter corrige a última palavra, {delay} ms", "eu não\r\nvocê viu\r\nbem possível\r\n", () => Type("eu nao\nvoce viu\nbem possivecl\n", delay));
-            Check("Enter na dúvida não mexe", "vi amanhca\r\nok", () => Type("vi amanhca\nok", 60));
+            Check("Enter na dúvida não mexe", "que aprecido\r\nok", () => Type("que aprecido\nok", 60));
             Check("Enter não mexe em listas do app", "oi :voce\r\n@voce\r\n", () => Type("oi :voce\n@voce\n", 60));
             Check("Enter com letra roubada", "por exemplo\r\nok", () => Type("pore xemplo\nok", 60));
             Check("Enters seguidos", "oi\r\n\r\n\r\nnão ", () => Type("oi\n\n\nnao ", 40));

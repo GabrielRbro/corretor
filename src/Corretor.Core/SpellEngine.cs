@@ -376,7 +376,7 @@ public sealed class SpellEngine
                 if (!found.ContainsKey(s) && _pt.Check(s) && !HasPronoun(s)) Offer(s, EditCost.Between(typed, s, _habits), NotInList);
 
         // Só falta o acento ou o hífen: não é coincidência, por mais rara que seja a palavra ("executavel")
-        foreach (string s in found.Keys.Where(s => typed == bare && typed.Length >= 4 && !exists && EditCost.RemoveAccents(s.ToLowerInvariant()).Replace("-", "") == bare).ToList())
+        foreach (string s in found.Keys.Where(s => typed == bare && !exists && (typed.Length >= 4 || typed.Length == 3 && _ptWords.Rarity(s) < MaxSureRarity) && EditCost.RemoveAccents(s.ToLowerInvariant()).Replace("-", "") == bare).ToList())
             found[s] = (found[s].Cost, found[s].Against - AccentOnly);
 
         if (found.Count == 0) return [];
