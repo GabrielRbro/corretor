@@ -33,7 +33,11 @@ public sealed class Grammar
             string[] p = line.Split(' ');
             switch (p[0])
             {
-                case "T": _tagCounts.Add(int.Parse(p[2])); break;
+                case "T":
+                    if (p[1].StartsWith("VERBF") || p[1].StartsWith("AUXF")) _finite.Add(_tagCounts.Count);
+                    _kinds.Add(new[] { "NOUN", "DET", "PRON", "ADJ", "VERB", "ADP", "ADV", "NUM" }.FirstOrDefault(p[1].StartsWith) ?? (p[1].StartsWith("PROPN") ? "NOUN" : p[1]));
+                    _tagCounts.Add(int.Parse(p[2]));
+                    break;
                 case "S":
                 {
                     int a = int.Parse(p[1]), b = int.Parse(p[2]), c = int.Parse(p[3]), n = int.Parse(p[4]);
@@ -128,6 +132,30 @@ public sealed class Grammar
         double p = (_tagCounts[c] + 0.1) / _total;
         p = (_doubles.GetValueOrDefault(Key(0, b, c)) + 10 * p) / (_singleContexts.GetValueOrDefault(b) + 10);
         return (_triples.GetValueOrDefault(Key(a, b, c)) + 10 * p) / (_doubleContexts.GetValueOrDefault(Key(a, b, 0)) + 10);
+    }
+
+    private Dictionary<string, int>? _plainTags;
+
+    private readonly HashSet<int> _finite = [];
+    private readonly List<string> _kinds = [];
+
+    /// <summary>A classe da palavra, sem gênero nem número: NOUN, DET, PRON, ADJ, VERB...</summary>
+    public string KindOf(string word) => char.IsLetter(word[0]) ? _isName(word) ? "NOUN" : _kinds[TagOf(word)] : word;
+
+    /// <summary>O verbo que faz a frase andar: "é", "fala", "foram". Infinitivo e gerúndio não contam.</summary>
+    public bool IsFiniteVerb(int tag) => _finite.Contains(tag);
+
+    /// <summary>O tipo mais provável de uma palavra, mesmo sem os acentos.</summary>
+    public int TagOf(string word)
+    {
+        if (_words.TryGetValue(word, out var exact)) return exact.MaxBy(t => t.Count).Tag;
+        string plain = EditCost.RemoveAccents(word);
+        _plainTags ??= _words.GroupBy(w => EditCost.RemoveAccents(w.Key))
+            .ToDictionary(g => g.Key, g => g.SelectMany(w => w.Value).GroupBy(t => t.Tag).MaxBy(t => t.Sum(x => x.Count))!.Key);
+        if (_plainTags.TryGetValue(plain, out int tag)) return tag;
+        for (int size = Math.Min(4, plain.Length); size > 0; size--)
+            if (_endings.TryGetValue(plain[^size..], out var like)) return like[0].Tag;
+        return 0;
     }
 
     private Reading[] ReadingsOf(string word)

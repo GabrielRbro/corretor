@@ -27,6 +27,7 @@ internal sealed class Corrector(Settings settings, SpellEngine engine, PersonalD
     private (TypedWord Word, string Original)? _lastAutomatic;
     // Errada, mas com mais de uma correção possível: a próxima palavra pode desempatar
     private (TypedWord Word, IReadOnlyList<string> Previous)? _doubt;
+    private TypedWord? _kept;
     private long _capitalized = -1; // onde pusemos a última maiúscula de começo de frase
     private long _lastKey = Environment.TickCount64;
 
@@ -112,7 +113,7 @@ internal sealed class Corrector(Settings settings, SpellEngine engine, PersonalD
                         {
                             last = SettleDoubt(last);
                             Evaluate(last, returning: false, canSuggest: false);
-                            LookBehind(ended: false, closed: true, canSuggest: false);
+                            LookBehind(ended: false, closed: true, canSuggest: false, '\n');
                         }
                     }
                     _hook.Release();
@@ -184,7 +185,7 @@ internal sealed class Corrector(Settings settings, SpellEngine engine, PersonalD
         if (_buffer.CurrentTrigger is { } typing) OfferShortcuts(typing);
         else
         {
-            if (key is { Kind: KeyKind.Char, Char: ',' } && PullComma()) return;
+            if (key.Kind == KeyKind.Char) words = FixPunctuation(words);
             bool closing = words.Count > 0 && key.Kind == KeyKind.Char && TypingBuffer.Ends(key.Char);
             if (closing && FixSpacing(ended: true, canSuggest: true)) return;
             if (closing) words = SettleDoubt(words);
@@ -193,24 +194,27 @@ internal sealed class Corrector(Settings settings, SpellEngine engine, PersonalD
             if (key.Kind == KeyKind.Char)
             {
                 bool ended = TypingBuffer.Ends(key.Char);
-                LookBehind(ended, closed: ended && key.Char != ':', canSuggest: true);
+                LookBehind(ended, closed: ended && key.Char != ':', canSuggest: true, key.Char);
             }
         }
     }
 
-    /// <summary>"oi , tudo bem": a vírgula encosta na palavra anterior.</summary>
-    private bool PullComma()
+    /// <summary>"oi , tudo bem", "sério ?", "oi  tudo".</summary>
+    /// <returns>As mesmas palavras, na posição em que ficaram.</returns>
+    private IReadOnlyList<TypedWord> FixPunctuation(IReadOnlyList<TypedWord> words)
     {
-        if (!AutoCorrect) return false;
+        if (!settings.Punctuation || !AutoCorrect) return words;
         var (text, start) = _buffer.Behind(ended: false);
-        int spaces = Rewriter.SpacesBeforeComma(text);
-        if (spaces == 0 || engine.ResistanceOf(CommaKey) != Resistance.None) return false;
-        var loose = new TypedWord(text[^(spaces + 1)..], true, start + text.Length - spaces - 1);
-        Apply(new WorkItem.Apply(loose, ",", Automatic: true, RefusalKey: CommaKey));
-        return true;
+        if (Punctuation.Find(text) is not { } fix || engine.ResistanceOf(PunctuationKey + fix.Typed) != Resistance.None) return words;
+        var loose = new TypedWord(fix.Typed, true, start + fix.Index);
+        if (loose == _justCorrected) return words; // você acabou de desfazer
+        Apply(new WorkItem.Apply(loose, fix.Right, Automatic: true, RefusalKey: PunctuationKey + fix.Typed));
+        if (_justCorrected != loose with { Text = fix.Right }) return words; // ficou para depois
+        int moved = fix.Right.Length - fix.Typed.Length;
+        return words.Select(w => w.Position > loose.Position ? w with { Position = w.Position + moved } : w).ToList();
     }
 
-    private const string CommaKey = "espaço antes da vírgula";
+    private const string PunctuationKey = "pontuação ";
 
     /// <summary>"pore xemplo" e "acham,os". Vem antes de olhar a palavra sozinha: "xemplo" viraria "exemplo" e sobraria o "pore".</summary>
     private bool FixSpacing(bool ended, bool canSuggest)
@@ -262,13 +266,13 @@ internal sealed class Corrector(Settings settings, SpellEngine engine, PersonalD
     }
 
     /// <summary>"até as 12:00": a hora mostra que o "as" lá atrás era "às".</summary>
-    private void LookBehind(bool ended, bool closed, bool canSuggest)
+    private void LookBehind(bool ended, bool closed, bool canSuggest, char closer = ' ', bool certain = false)
     {
         if (_current is not null) return; // já há uma sugestão para o que você acabou de digitar
         var (text, start) = _buffer.Behind(ended);
-        if (engine.InHindsight(text, closed) is not { } fix) return;
+        if (engine.InHindsight(text, closed, closer, certain) is not { } fix || certain && !fix.IsSure) return;
         var word = new TypedWord(fix.Word, true, start + fix.Index);
-        if (word == _justCorrected) return;
+        if (word == _justCorrected || word == _kept) return;
 
         if (AutoCorrect && fix.IsSure)
             Apply(new WorkItem.Apply(word, fix.Rights[0], Automatic: true, RefusalKey: fix.Key));
@@ -356,7 +360,11 @@ internal sealed class Corrector(Settings settings, SpellEngine engine, PersonalD
         var last = _buffer.Flush();
         NoteRewrites(last);
         if (last.Count == 0) return;
-        if (!FixSpacing(ended: false, canSuggest: false)) Evaluate(last, returning: false, canSuggest: false, onlyObvious: true);
+        if (!FixSpacing(ended: false, canSuggest: false))
+        {
+            Evaluate(last, returning: false, canSuggest: false, onlyObvious: true);
+            LookBehind(ended: false, closed: true, canSuggest: false, '\n', certain: true); // "onde voce esta"
+        }
         _undo = null; // você não viu a correção: deixar passar não quer dizer que gostou
         HidePopup();
     }
@@ -467,7 +475,7 @@ internal sealed class Corrector(Settings settings, SpellEngine engine, PersonalD
         if (automatic)
         {
             _undo = (corrected, original ?? word.Text, isShortcut, refusalKey ?? word.Text);
-            _lastAutomatic = isShortcut || refusalKey == CommaKey ? null : (corrected, original ?? word.Text);
+            _lastAutomatic = isShortcut || refusalKey?.StartsWith(PunctuationKey) == true ? null : (corrected, original ?? word.Text);
         }
         else if (refusalKey is not null) engine.Keep(refusalKey);
         else if (!isShortcut) engine.Learn(word.Text, replacement);
@@ -491,6 +499,7 @@ internal sealed class Corrector(Settings settings, SpellEngine engine, PersonalD
         _buffer.Commit(item.Word, item.Original, keepSpace: true);
         _rewrites.Changed(item.Word, item.Original);
         var original = item.Word with { Text = item.Original };
+        if (item.ByUser) _kept = original; // a frase é olhada de novo a cada palavra: esta já está decidida
         _justCorrected = original;
         if (!item.ByUser) return;
 

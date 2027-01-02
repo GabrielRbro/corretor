@@ -3,7 +3,8 @@
   python gerar_frases.py <pasta dicionarios> <por.txt> <sentence-collector.txt> <clones dos UD_Portuguese-*>...
 
 por.txt: pares do Tatoeba (manythings.org/anki). sentence-collector.txt: frases do Common Voice em português.
-Uma em cada 40 frases fica de fora, para medir a qualidade (grava em /tmp/frases_teste.txt).
+Uma em cada 40 frases fica de fora, para medir a qualidade (grava em /tmp/frases_teste.txt, e as
+outras em /tmp/frases_treino.txt, que o TreinarDuvidas usa).
 
 Formato (little-endian): int32 palavras, pares, trios; as palavras em UTF-8, uma por linha, com int32 do tamanho antes;
 float32 recuo[palavras]; uint64 par[], float32 chance[], float32 recuo[]; uint64 trio[], float32 chance[].
@@ -37,11 +38,12 @@ ones, twos, threes = collections.Counter(), collections.Counter(), collections.C
 contexts1, contexts2 = collections.Counter(), collections.Counter()
 # Nomes dos exemplos do Tatoeba, que aparecem em um terço das frases: viram "@", que vale para qualquer nome
 NAMES = {"tom", "mary", "maria", "john", "tomás"}
-with open("/tmp/frases_teste.txt", "w", encoding="utf8") as held:
+with open("/tmp/frases_teste.txt", "w", encoding="utf8") as held, open("/tmp/frases_treino.txt", "w", encoding="utf8") as kept:
     for test, text in texts():
         if test:
             held.write(text + "\n")
             continue
+        kept.write(text + "\n")
         words = ["^", "^"] + ["#" if w.isdigit() else "@" if w in NAMES else w for w in TOKEN.findall(text.lower())]
         for i in range(2, len(words)):
             a, b, c = words[i - 2 : i + 1]

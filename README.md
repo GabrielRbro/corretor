@@ -97,7 +97,8 @@ recebe atualizações.
    - o que você já escolheu antes para o mesmo erro (`LearnedCorrections`).
    Com 92% de chance ou mais, corrige sozinho; senão, sugere. Quando a palavra seguinte chega, refaz a conta
    (`SpellEngine.Reconsider`) e também desconfia de palavras que existem, mas não cabem ali (`SpellEngine.Doubt`):
-   "eu goto muito", "quero mas café". Antes de tudo, `Rewriter` procura erros na divisão: "pore xemplo", "acham,os".
+   "eu goto muito". Para as confusões mais comuns ("e" ou "é", "a" ou "há", "manda" ou "mandar", "fico" ou "ficou") há um
+   classificador para cada uma (`Chooser`), que olha a frase até ali, duas palavras à frente e a pontuação. Antes de tudo, `Rewriter` procura erros na divisão: "pore xemplo", "acham,os".
 8. `CaretLocator`: descobre onde está o cursor na tela, e `SuggestionPopup` abre ali.
 9. Você escolhe: `TypingBuffer` calcula o que apagar e escrever, e `TextInjector` "digita" a correção.
 
@@ -108,7 +109,8 @@ e é coberto pelos testes. O resto fica em `Corretor.App`.
 
 ## Limites atuais
 
-- O contexto só funciona em português, e enxerga 3 palavras para trás e 1 para a frente.
+- O contexto só funciona em português. Em "a casa e o carro" ou "ele e ela" ele só sugere o "é", porque os dois cabem.
+  "a" no lugar de "há" ou "à" ainda é o caso mais difícil: ele acha pouco mais da metade.
   O adjetivo é sempre só sugerido, porque "os setores público e privado" está certo.
 - Letra roubada, espaço a mais e caractere intruso são consertados em pares de palavras vizinhas, no máximo.
   Ponto colado em minúscula ("fim.agora") não é separado, porque pode ser um endereço.
@@ -150,3 +152,4 @@ e é coberto pelos testes. O resto fica em `Corretor.App`.
 - `gramatica.txt`: estatísticas dos mesmos corpora, geradas por `ferramentas/gerar_gramatica.py`. CC BY-SA 4.0.
 - `frases.bin`: estatísticas dos mesmos corpora, das frases em português do Tatoeba (tatoeba.org, CC BY 2.0 FR, via
   manythings.org/anki) e do Common Voice (Mozilla, CC0), geradas por `ferramentas/gerar_frases.py`. CC BY-SA 4.0.
+- `duvidas.bin`: pesos treinados com as mesmas frases por `ferramentas/TreinarDuvidas`. CC BY-SA 4.0.

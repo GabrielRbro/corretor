@@ -44,6 +44,7 @@ public sealed class SpellEngine
     private readonly PortugueseContext _context;
     private readonly Grammar _grammar;
     private readonly Rewriter _rewriter;
+    private readonly Chooser _chooser;
     private readonly Dictionary<string, string> _knownNames; // valem mesmo que o dicionário aceite em minúsculas
 
     // Negativo = você está escrevendo em inglês; positivo = português.
@@ -51,11 +52,12 @@ public sealed class SpellEngine
     private double _languageScore = 1;
 
     private SpellEngine(WordList pt, WordList en, FrequencyList ptWords, FrequencyList enWords,
-        PersonalDictionary personal, LearnedCorrections learned, TypingHabits habits, PortugueseContext context, Grammar grammar, Dictionary<string, string> knownNames)
+        PersonalDictionary personal, LearnedCorrections learned, TypingHabits habits, PortugueseContext context, Grammar grammar, sbyte[] choices, Dictionary<string, string> knownNames)
     {
         (_pt, _en, _ptWords, _enWords, _personal, _learned, _habits, _context, _grammar, _knownNames) =
             (pt, en, ptWords, enWords, personal, learned, habits, context, grammar, knownNames);
         _rewriter = new Rewriter(grammar, WellWritten, Exists);
+        _chooser = NewChooser(choices);
     }
 
     public static SpellEngine Load(string folder, PersonalDictionary personal, LearnedCorrections learned, TypingHabits? habits = null)
@@ -67,9 +69,15 @@ public sealed class SpellEngine
         var context = Task.Run(() => new PortugueseContext(folder));
         var grammar = Task.Run(() => new Grammar(folder, ptWords.Result));
         Task.WaitAll(pt, en, ptWords, enWords, context, grammar);
-        return new SpellEngine(pt.Result, en.Result, ptWords.Result, enWords.Result, personal, learned, habits ?? new TypingHabits(null), context.Result, grammar.Result,
+        return new SpellEngine(pt.Result, en.Result, ptWords.Result, enWords.Result, personal, learned, habits ?? new TypingHabits(null), context.Result, grammar.Result, ReadChoices(Path.Combine(folder, "duvidas.bin")),
             File.ReadLines(Path.Combine(folder, "nomes.txt")).ToDictionary(n => n, StringComparer.OrdinalIgnoreCase));
     }
+
+    // Ao treinar do zero, o arquivo ainda não existe
+    private static sbyte[] ReadChoices(string path) => File.Exists(path) ? (sbyte[])(Array)File.ReadAllBytes(path) : new sbyte[Chooser.Size];
+
+    public Chooser NewChooser(sbyte[] weights) => new(weights, _grammar.TagOf, _grammar.IsFiniteVerb, _ptWords.IsName,
+        w => _ptWords.Rarity(w) < MaxAloneRarity && _ptWords.Contains(w) && (w.EndsWith("ou") || w[^1] == 'r' && _pt.Check(w[..^1] + "ndo")));
 
     /// <summary>Idiomas ligados. Pelo menos um precisa estar.</summary>
     public volatile bool UsePortuguese = true, UseEnglish = true;
@@ -164,13 +172,6 @@ public sealed class SpellEngine
 
     // Palavras certas que até quem escreve bem troca. Confundir estas custa menos que errar uma letra.
     private const double Confusion = 0.05;
-    private const double ForgotE = 4, AfterModal = 5;
-    // Depois destas o verbo vem no infinitivo: "pode manda" é "pode mandar"
-    private static readonly HashSet<string> BeforeInfinitive =
-    [
-        "pode", "podes", "podem", "podia", "deves", "devem", "devemos", "devia", "pretendo", "gostaria", "costumo", "costuma", "poderia", "posso", "podemos", "vou", "vai", "vais", "vamos", "vão", "ia", "iria", "quero", "quer", "querem", "queria", "quis",
-        "consigo", "consegue", "consegui", "conseguiu", "deve", "devo", "deveria", "preciso", "precisa", "precisamos", "precisava", "tenta", "tentei", "vim", "fui", "foi",
-    ];
 
     // Quem escreve "nao" e "voce" também escreve "e" querendo dizer "é". 0 = põe todos os acentos, 1 = nenhum.
     private double _dropsAccents = 0.5;
@@ -183,16 +184,19 @@ public sealed class SpellEngine
 
     private const double SilentR = 0.1, ForgotAccent = 2.5;
     private static readonly string[][] Confused =
-    [
-        ["mas", "mais"], ["nos", "nós"], ["a", "há", "à"], ["as", "às"], ["e", "é"], ["da", "dá"], ["esta", "está"], ["la", "lá"],
-        ["traz", "trás"], ["mal", "mau"], ["sem", "cem"], ["tem", "têm"], ["vem", "vêm"], ["pais", "país"], ["por", "pôr"],
-        ["vez", "fez", "ves"], ["mudo", "mundo"], ["analise", "análise"], ["pratica", "prática"], ["critica", "crítica"], ["publica", "pública"],
-        ["secretaria", "secretária"], ["sabia", "sábia"], ["historia", "história"], ["numero", "número"],
-    ];
+        [["vez", "ves"], ["mudo", "mundo"], ["secretaria", "secretária"], ["sabia", "sábia"], ["historia", "história"], ["numero", "número"]];
+
+    // O modelo aprendeu com textos sem gírias. Para ele, "tu" e "vc" são "você": o que vem em volta é igual.
+    private static readonly Dictionary<string, string> Chat = new()
+    {
+        ["tu"] = "você", ["vc"] = "você", ["cê"] = "você", ["vcs"] = "vocês", ["pra"] = "para", ["pras"] = "para", ["tá"] = "está", ["tô"] = "estou", ["tava"] = "estava",
+        ["tbm"] = "também", ["tb"] = "também", ["pq"] = "porque", ["q"] = "que", ["hj"] = "hoje", ["n"] = "não", ["ñ"] = "não", ["nao"] = "não", ["mto"] = "muito", ["mt"] = "muito",
+        ["cmg"] = "comigo", ["ctg"] = "contigo", ["dps"] = "depois", ["né"] = "não", ["ja"] = "já", ["voce"] = "você", ["tambem"] = "também", ["so"] = "só", ["ate"] = "até",
+    };
+
+    private static string Formal(string word) => Chat.GetValueOrDefault(word, word);
 
     private static IEnumerable<string> ConfusedWith(string word) => Confused.Where(g => g.Contains(word)).SelectMany(g => g).Where(w => w != word);
-
-    private static readonly HashSet<string> Demonstratives = ["isso", "isto", "aquilo", "este", "esse", "aquele", "esta", "essa", "aquela"];
 
     // Jeito de falar, não erro: "pra" não vira "para"
     private static readonly HashSet<string> Spoken = new(StringComparer.OrdinalIgnoreCase)
@@ -215,14 +219,94 @@ public sealed class SpellEngine
 
         string typed = text[start..(next - 1)], word = typed.ToLowerInvariant(), after = text[next..].ToLowerInvariant();
         if (typed.Skip(1).Any(char.IsUpper) || char.IsUpper(typed[0]) && SentenceStart.At(text, start) == StartKind.None) return null;
-        if (Spoken.Contains(word) || IsInformal(word) || _personal.Contains(word) || !_pt.Check(word) || NameCase(word) is not null || !Exists(after)) return null;
+        if (_chooser.FormsOf(word) is { Name: not ['+', ..] } || Spoken.Contains(word) || IsInformal(word) || _personal.Contains(word) || !_pt.Check(word) || NameCase(word) is not null || !Exists(after)) return null;
         var before = WordExtractor.Previous(text, start, PortugueseContext.Words, commas: true);
-        // "isso e aquilo"
-        if (word == "e" && before.Count > 0 && Demonstratives.Contains(before[0]) && Demonstratives.Contains(after)) return null;
-
         return Weigh(word, before, after, exists: true) is [var best, ..]
             && best.Chance >= DoubtToSuggest && !Spoken.Contains(best.Word)
             ? new Hindsight.Fix(start, typed, [MatchCase(best.Word, typed)], best.Chance >= DoubtConfidence, $"{word} {after}") : null;
+    }
+
+    // Quanto a outra forma precisa fazer mais sentido para trocar sem perguntar (em logaritmo), medido para
+    // estragar no máximo umas 3 em cada mil palavras certas
+    private const double EnoughReason = 3.2, FromPhrases = 0.4, JustAsk = 1.3;
+    private const double Wait = 1.5;         // a mais: falta ver a segunda palavra, e ela já vem
+    private const double WroteAccent = 2.5;  // a mais: ninguém põe acento sem querer
+    private const double OpensSentence = 1.5; // a mais: sem nada antes, sabemos menos
+    private static readonly HashSet<string> Pointers = ["isso", "isto", "aquilo", "este", "esse", "aquele", "esta", "essa", "aquela"];
+    private static double Extra(string name) => name switch { "mas" => 2.5, "esta" => 0.5, _ => 0 }; // "bonito mas caro" e "esta casa"
+    private const double ForgetsAccents = 3;  // a menos, para quem nunca acentua; a mais, para quem sempre acentua
+
+    /// <summary>
+    /// "ele e muito bom", "pode manda a lista", "ela fico brava": a frase dos dois lados diz qual forma cabe.
+    /// Olha de novo a cada palavra que chega, porque a segunda seguinte também ajuda.
+    /// </summary>
+    /// <param name="text">O que foi digitado, com o sinal ou espaço que acabou de fechar a palavra.</param>
+    private Hindsight.Fix? Choose(string text, bool certain)
+    {
+        int end = text.Length;
+        for (int words = 0; words < 3; words++)
+        {
+            while (end > 0 && !char.IsLetterOrDigit(text[end - 1]))
+                if ("\n.!?;:".Contains(text[--end]) && end < text.Length - 1) return null; // outra frase
+            int start = end;
+            while (start > 0 && char.IsLetter(text[start - 1])) start--;
+            if (start < end && Choose(text, start, end, certain) is { } fix) return fix;
+            while (start > 0 && !char.IsWhiteSpace(text[start - 1])) start--;
+            end = start;
+        }
+        return null;
+    }
+
+    private bool IsParallel(IReadOnlyList<string> before, string first, string second)
+    {
+        if (before.Count == 0 || before[0] is "isso" or "isto" or "aquilo" or "quem" or "qual" or "quais" or "que") return false;
+        string left = _grammar.KindOf(before[0]), right = _grammar.KindOf(first);
+        if (left == right && left is ("NOUN" or "PRON" or "ADJ" or "VERB")) return true;
+        return before.Count > 1 && right == "DET" && _grammar.KindOf(before[1]) == "DET" && left == "NOUN"
+            && (second == Chooser.Unknown || _grammar.KindOf(second) == "NOUN");
+    }
+
+    private Hindsight.Fix? Choose(string text, int start, int end, bool certain)
+    {
+        if (start > 0 && !(char.IsWhiteSpace(text[start - 1]) || "\"(“".Contains(text[start - 1])) || start > 1 && text[start - 2] == '-') return null;
+        if (end < text.Length && !(char.IsWhiteSpace(text[end]) || ".,!?;:)\"”".Contains(text[end]))) return null;
+        string typed = text[start..end], word = typed.ToLowerInvariant();
+        if (_chooser.FormsOf(word) is not var (name, forms) || Spoken.Contains(word) || _personal.Contains(word)
+            || typed.Skip(1).Any(char.IsUpper) || char.IsUpper(typed[0]) && SentenceStart.At(text, start) == StartKind.None) return null;
+
+        var (first, second) = Chooser.After(text, end);
+        if (first == Chooser.Unknown || char.IsLetter(first[0]) && !Exists(first)) return null;
+        if (second != Chooser.Unknown && char.IsLetter(second[0]) && !Exists(second)) second = Chooser.Unknown;
+        if (first == "$") first = ".";
+        IReadOnlyList<string> before = WordExtractor.Previous(text, start, Chooser.Reach, commas: true);
+
+        before = before.Select(Formal).ToList();
+        (first, second) = (Formal(first), Formal(second));
+        // "isso e aquilo", "este e esse"
+        if (word == "e" && before.Count > 0 && Pointers.Contains(before[0]) && Pointers.Contains(first)) return null;
+
+        // "bonito mas caro"
+        if (word == "mas" && before.Count > 0 && _grammar.KindOf(before[0]) == "ADJ" && _grammar.KindOf(first) == "ADJ") return null;
+
+        double[] chances = _chooser.Chances(name, forms, before, first, second);
+        var context = _grammar.After(before.Take(PortugueseContext.Words).Reverse());
+        string[] following = second is Chooser.Unknown or "$" ? [first] : [first, second];
+        double Sense(int i) => Math.Log(chances[i] + 1e-9) + FromPhrases * _grammar.Continue(context, [forms[i], .. following]);
+
+        int now = Array.IndexOf(forms, word);
+        int best = Enumerable.Range(0, forms.Length).MaxBy(Sense);
+        if (best == now) return null;
+        double reason = Sense(best) - Sense(now) - EnoughReason - Extra(name) - (before.Count == 0 ? OpensSentence : 0) - (second == Chooser.Unknown ? Wait : 0) - (certain ? 1.5 : 0);
+        if (!word.All(char.IsAscii)) reason -= WroteAccent;
+        else if (EditCost.RemoveAccents(forms[best]) == word) reason += ForgetsAccents * (_dropsAccents - 0.5);
+        // "vai e volta": depois de "e", o verbo acompanha o anterior
+        if (name[0] == '+' && before.Count > 0 && before[0] is ("e" or "ou" or ",")) reason -= 3;
+        // "chega de briga": também é substantivo
+        if (name == "+r" && _grammar.KindOf(word) == "NOUN") reason -= 1.5;
+        // "a casa e o carro", "ele e ela": dos dois lados a mesma coisa. Pode ser "é", mas só você sabe.
+        if (word == "e" && forms[best] == "é" && IsParallel(before, first, second)) reason = Math.Min(reason, -0.1);
+        return reason < -JustAsk ? null
+            : new Hindsight.Fix(start, typed, [MatchCase(forms[best], typed)], reason >= 0, $"{word} {first}");
     }
 
     private Mistake? FindAtStart(string word, IReadOnlyList<string> previous, int max)
@@ -374,12 +458,7 @@ public sealed class SpellEngine
         if (UsePortuguese) FromList(_ptWords);
         if (exists)
         {
-            foreach (string s in ConfusedWith(typed))
-                // Esquecer o acento é o caso mais comum; mas "isso e aquilo" e "a" estão certos quase sempre
-                Offer(s, typed.Length > 1 ? Confusion : 0.15, typed.Length > 1 && typed != "as" && typed == bare && EditCost.RemoveAccents(s) == bare ? -ForgotAccent : typed == "e" ? -ForgotE * _dropsAccents : 0);
-            // "tem que vê", "vai faze", "vou da uma olhada": o R final some na fala
-            if ("aáeêiíoô".Contains(typed[^1]) && bare + "r" is var verb && _ptWords.Contains(verb))
-                Offer(verb, SilentR, previous.Count > 0 && BeforeInfinitive.Contains(previous[0]) ? -AfterModal : 0);
+            foreach (string s in ConfusedWith(typed)) Offer(s, Confusion, 0);
         }
         if (UseEnglish && !exists) FromList(_enWords);
         foreach (string own in _personal.Words)
@@ -406,8 +485,8 @@ public sealed class SpellEngine
 
         if (found.Count == 0) return [];
 
-        var context = portuguese ? _grammar.After(previous.Take(PortugueseContext.Words).Reverse()) : null;
-        string[] following = next?.Split(' ') ?? [];
+        var context = portuguese ? _grammar.After(previous.Take(PortugueseContext.Words).Reverse().Select(Formal)) : null;
+        string[] following = next?.Split(' ').Select(Formal).ToArray() ?? [];
         var weighed = found.Select(f => (Word: f.Key, f.Value.Cost, Score: Before(f)))
             .OrderByDescending(o => o.Score).Take(MaxWeighed)
             .Select(o => (o.Word, o.Cost, Score: InPhrase(o.Word) - EditWeight * o.Cost - found[o.Word].Against - (o.Cost < 0.8 ? 0 : SecondError * Math.Max(0, EditCost.Errors(typed, o.Word).Count - 1))))
@@ -569,11 +648,13 @@ public sealed class SpellEngine
 
     /// <summary>Um erro mais atrás, revelado pelo que acabou de ser digitado: "as 12:00", "do jogos".</summary>
     /// <param name="closed">False no meio de uma palavra.</param>
-    public Hindsight.Fix? InHindsight(string text, bool closed)
+    /// <param name="closer">O que acabou de fechar a última palavra: espaço, vírgula, ponto...</param>
+    /// <param name="certain">Não vai dar para desfazer: só com folga.</param>
+    public Hindsight.Fix? InHindsight(string text, bool closed, char closer = ' ', bool certain = false)
     {
         if (CurrentLanguage != Language.Portuguese) return null;
         return WithResistance(Hindsight.Find(text, closed)
-            ?? (closed ? _context.Agree(text, w => NameCase(w) is not null) ?? Doubt(text) : null));
+            ?? (closed ? _context.Agree(text, w => NameCase(w) is not null) ?? Choose(text + closer, certain) ?? Doubt(text) : null));
     }
 
     public Resistance ResistanceOf(string word)

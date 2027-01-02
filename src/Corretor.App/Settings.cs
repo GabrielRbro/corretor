@@ -39,6 +39,9 @@ internal sealed class Settings
     /// <summary>Guarda no PC as correções desfeitas e as palavras reescritas, com poucas palavras em volta.</summary>
     public bool Diary { get; set; }
 
+    /// <summary>Tira espaços e sinais sobrando: "oi , tudo", "sério ?".</summary>
+    public bool Punctuation { get; set; } = true;
+
     /// <summary>Em jogos, não olha nada nem acompanha o mouse.</summary>
     public bool PauseInGames { get; set; } = true;
 

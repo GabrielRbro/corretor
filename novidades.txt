@@ -1,2 +1,2 @@
-0.13.1
-Tira o espaço antes da vírgula, entende melhor letras fora de ordem ("eltras"), "e" no lugar de "é" e verbo sem o R ("pode manda"). Nomes próprios não aparecem mais na frente das palavras comuns.
+0.14.0
+Entende muito melhor a frase: "e" ou "é", "a" ou "há", "manda" ou "mandar", "fico" ou "ficou". Também arruma espaço antes de . ? e !, e espaços, vírgulas e pontos repetidos.

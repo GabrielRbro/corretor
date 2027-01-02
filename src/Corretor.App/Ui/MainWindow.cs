@@ -145,6 +145,8 @@ internal sealed class MainWindow : Form
                 new Choice(_theme, ["Só sugerir", "Corrigir sozinho"], s.AutoCorrect ? 1 : 0, i => { s.AutoCorrect = i == 1; s.Save(); })),
             new(_theme, "Espaço automático", "Depois de aceitar uma sugestão, põe o espaço se você já emendar a próxima palavra.",
                 Switch(s.SmartSpace, v => s.SmartSpace = v)),
+            new(_theme, "Arrumar pontuação", "Tira o espaço antes de vírgula, ponto, ? e !, e também espaços, vírgulas e pontos repetidos.",
+                Switch(s.Punctuation, v => s.Punctuation = v)),
             new(_theme, "Português", "Dicionário do Brasil, com concordância pelas palavras vizinhas.", pt),
             new(_theme, "Inglês", "Funciona junto com o português, no mesmo texto.", en),
             new(_theme, "Pausar em jogos", "Em jogos, ele não lê as teclas nem acompanha o mouse. Desligue se você conversa pelo chat do jogo.",

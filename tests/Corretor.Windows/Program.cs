@@ -129,6 +129,13 @@ internal static class Program
             foreach (int delay in new[] { 90, 25 })
                 Check($"espaço antes da vírgula, {delay} ms", "Oi, tudo bem, não sei, tá ", () => Type("oi , tudo bem ,nao sei, ta ", delay));
             Check("desfazer a vírgula", "Oi , tudo ", () => { Type("oi ,", 60); Thread.Sleep(500); Press(Keys.Back); Type(" tudo ", 60); });
+            foreach (int delay in new[] { 90, 25 })
+                Check($"pontuação sobrando, {delay} ms", "Sério? Nossa! Fui lá, vi tudo. Bom... Ok ", () => Type("serio ? nossa ! fui la,, vi  tudo . bom... ok ", delay));
+            Check("pontuação de propósito", "Oi :) ok ;) usa .net    aqui ", () => Type("oi :) ok ;) usa .net    aqui ", 50));
+            foreach (int delay in new[] { 90, 25 })
+                Check($"e ou é, {delay} ms", "Acho que não é isso, o jogo é muito bom e a loja também. Onde você está? ", () => Type("acho que nao e isso, o jogo e muito bom e a loja tambem. onde voce esta? ", delay));
+            Check("passado e infinitivo", "Ele chegou ontem e ela não quer falar comigo ", () => Type("ele chego ontem e ela nao quer fala comigo ", 50));
+            Check("desfazer vale para a frase toda", "O jogo e muito bom mesmo ", () => { Type("o jogo e muito ", 70); Thread.Sleep(600); Press(Keys.Back); Type("bom mesmo ", 70); });
             Check("é e infinitivo", "Não sei se você sabe, esse jogo é muito bom e pode mandar a lista ", () => Type("nao sei se voce sabe, esse jogo e muito bom e pode manda a lista ", 50));
             Check("endereços não mudam", "Veja uol.com e foto.jpg ", () => Type("veja uol.com e foto.jpg ", 50));
             Check("letra roubada com Shift+Enter", "Por exemplo\r\nOk", () => { Type("pore xemplo", 50); Press(Keys.Enter, Keys.ShiftKey); Type("ok", 50); });
@@ -158,6 +165,8 @@ internal static class Program
         string me = Process.GetCurrentProcess().ProcessName;
         using (Start(autoCorrect: true, capitals: false, rules: $", \"Diary\": true, \"EnterApps\": [\"{me}\"]"))
         {
+            foreach (int delay in new[] { 90, 25 })
+                Check($"Enter com o fim da frase, {delay} ms", "onde você está\r\nok", () => Type("onde voce esta\nok", delay));
             foreach (int delay in new[] { 90, 25 })
                 Check($"Enter corrige a última palavra, {delay} ms", "eu não\r\nvocê viu\r\nbem possível\r\n", () => Type("eu nao\nvoce viu\nbem possivecl\n", delay));
             Check("Enter na dúvida não mexe", "que aprecido\r\nok", () => Type("que aprecido\nok", 60));

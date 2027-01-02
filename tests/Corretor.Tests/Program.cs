@@ -447,7 +447,7 @@ foreach (string line in """
     moro no pais inteiro:país
     bonito mas caro:nada
     isso e aquilo:nada
-    isso e muito bom:nada
+    isso e muito bom:é
     dois pais presentes:nada
     não quero mais nada:nada
     pai e mãe:nada
@@ -548,9 +548,40 @@ foreach (var (typed, right) in new[] { ("eltras", "letras"), ("letars", "letras"
     Equal($"ordem trocada: {typed}", "True", (engine.FindMistake(typed)?.Suggestions.Take(2).Contains(right) ?? false).ToString());
 Equal("ordem trocada com contexto", "letras True", engine.FindMistake("eltras", ["as"]) is { } tr ? $"{tr.Suggestions[0]} {tr.IsSure}" : "nada");
 Equal("um erro só vale mais que dois", "letras", engine.FindMistake("eltras")?.Suggestions[0] ?? "nada");
-// Espaço antes da vírgula
-foreach (var (text, spaces) in new[] { ("oi ,", 1), ("oi  ,", 2), ("10 ,", 1), ("(sim) ,", 1), ("oi,", 0), (" ,", 0), ("oi\n ,", 0), ("oi     ,", 0), ("a - ,", 0) })
-    Equal($"espaço antes da vírgula: [{text}]", spaces.ToString(), Rewriter.SpacesBeforeComma(text).ToString());
+// Pontuação e espaços
+foreach (var (text, right) in new[]
+{
+    ("oi ,", "oi,"), ("oi  ,", "oi,"), ("10 ,", "10,"), ("(sim) ,", "(sim),"), ("sério ?", "sério?"), ("para !", "para!"), ("quê? !", "quê?!"),
+    ("casa,,", "casa,"), ("casa, ,", "casa,"), ("casa ,,", "casa,"), ("fim . ", "fim. "), ("fim.. ", "fim. "), ("oi  tudo ", "oi tudo "), ("oi,  tudo bem,", "oi,  tudo bem,"),
+    ("oi,  tudo ", "oi, tudo "), ("fim.  Agora ", "fim. Agora "), ("oi   tudo.", "oi tudo."),
+    // estes estão certos ou são de propósito
+    ("oi,", "-"), (" ,", "-"), ("oi\n ,", "-"), ("oi     ,", "-"), ("a - ,", "-"), ("quê??", "-"), ("nossa!!", "-"), ("bom... ", "-"), ("fim .", "-"), ("usa .net ", "-"),
+    ("oi :", "-"), ("oi ;", "-"), ("nome      valor ", "-"), ("  recuo ", "-"), ("1.. ", "-"), ("\n  item ", "-"),
+})
+{
+    string got = Punctuation.Find(text) is { } fix ? text[..fix.Index] + fix.Right + text[(fix.Index + fix.Typed.Length)..] : "-";
+    Equal($"pontuação: [{text}]", right == text ? "-" : right, got);
+}
+// A frase decide entre formas que existem
+foreach (string line in """
+    a casa dela e linda:é
+    o cachorro e o gato:nada
+    nao sei se isso e verdade:é
+    meu irmão e minha irmã:nada
+    ela fico braba comigo:ficou
+    eu fico feliz:nada
+    quero fala com ela:falar
+    a gente fala com ela:nada
+    faz tempo que ela não me liga:nada
+    """.Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
+{
+    int at = line.IndexOf(':');
+    string found = "nada";
+    for (int i = 1; i <= at; i++)
+        if ((i == at || line[i] == ' ') && engine.InHindsight(line[..i], closed: true) is { IsSure: true } f) { found = f.Rights[0]; break; }
+    Equal($"frase: {line[..at]}", line[(at + 1)..], found);
+}
+Equal("fim da pergunta: onde você esta?", "está", engine.InHindsight("onde você esta", closed: true, '?') is { IsSure: true } q1 ? q1.Rights[0] : "nada");
 
 // Uma opção só: corrige sozinho
 foreach (string sure in "porexemplo derepente comcerteza abordagm suficientimente".Split(' ')) Equal($"única opção: {sure}", "corrige", engine.FindMistake(sure) is { } m ? (m.IsSure ? "corrige" : "sugere " + string.Join(", ", m.Suggestions)) : "ignora");

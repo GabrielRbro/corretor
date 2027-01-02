@@ -33,16 +33,6 @@ public sealed partial class Rewriter(Grammar grammar, Func<string, string?> know
         return tokens.Skip(Math.Max(stop + 1, tokens.Count - Context)).ToList();
     }
 
-    /// <summary>Quantos espaços sobram em "oi ,". Zero se não há o que tirar: começo de linha, ou depois de outro sinal.</summary>
-    public static int SpacesBeforeComma(string text)
-    {
-        if (text.Length < 3 || text[^1] != ',') return 0;
-        int i = text.Length - 2;
-        while (i >= 0 && text[i] == ' ') i--;
-        int spaces = text.Length - 2 - i;
-        return i >= 0 && spaces is 1 or 2 && (char.IsLetterOrDigit(text[i]) || ")]\"”»'!?%".Contains(text[i])) ? spaces : 0;
-    }
-
     /// <summary>"acham,os" e "pore xemplo".</summary>
     /// <param name="text">O que foi digitado, terminando em uma palavra completa.</param>
     public Hindsight.Fix? Spacing(string text)

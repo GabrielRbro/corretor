@@ -200,9 +200,12 @@ public static class EditCost
     }
 
     /// <summary>Sem acentos, com o mesmo número de letras.</summary>
-    public static string RemoveAccents(string s) =>
-        s.All(char.IsAscii) ? s
-        : string.Concat(s.Select(c => char.IsAscii(c) ? c : c.ToString().Normalize(NormalizationForm.FormD)[0]));
+    public static string RemoveAccents(string s)
+    {
+        if (s.All(char.IsAscii)) return s;
+        // Um caractere de cada vez, para as posições continuarem batendo; metades de emoji ficam como estão
+        return string.Concat(s.Select(c => char.IsSurrogate(c) ? c : c.ToString().Normalize(NormalizationForm.FormD)[0]));
+    }
 
     public static uint LettersOf(string plain)
     {
