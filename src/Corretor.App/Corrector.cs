@@ -62,6 +62,38 @@ internal sealed class Corrector(Settings settings, SpellEngine engine, PersonalD
     /// <summary>Não há o que fazer nesta janela: pausado, ou é um jogo. Chamado pela thread do hook.</summary>
     public bool ShouldRest(nint window) => Paused || settings.PauseInGames && GameDetector.IsGame(window);
 
+    // Correções que esperam você terminar a tecla. Se outra, antes delas no texto, muda o tamanho, elas acompanham.
+    private readonly Dictionary<int, WorkItem> _waiting = [];
+    private int _lastWaiting;
+
+    private void Later(WorkItem item)
+    {
+        _waiting[++_lastWaiting] = item;
+        _queue.Add(new WorkItem.Retry(_lastWaiting));
+    }
+
+    /// <summary>Um trecho foi trocado: o que vem depois dele andou.</summary>
+    private void Moved(TypedWord word, string replacement)
+    {
+        _rewrites.Changed(word, replacement);
+        int moved = replacement.Length - word.Text.Length;
+        if (moved == 0) return;
+        foreach (var (id, item) in _waiting.ToList())
+            _waiting[id] = item switch
+            {
+                WorkItem.Apply a => a with { Word = Shift(a.Word) },
+                WorkItem.Revert r => r with { Word = Shift(r.Word) },
+                WorkItem.Capitalize c when c.Position > word.Position => new WorkItem.Capitalize(c.Position + moved),
+                _ => item,
+            };
+        if (_doubt is { } doubt) _doubt = doubt with { Word = Shift(doubt.Word) };
+        if (_kept is { } kept) _kept = Shift(kept);
+        if (_undone is { } undone) _undone = undone with { Word = Shift(undone.Word) };
+        if (_capitalized > word.Position) _capitalized += moved;
+
+        TypedWord Shift(TypedWord w) => w.Position > word.Position ? w with { Position = w.Position + moved } : w;
+    }
+
     public void Post(WorkItem item) => _queue.Add(item);
 
     public void Start(SuggestionPopup popup, InputHook hook)
@@ -87,6 +119,7 @@ internal sealed class Corrector(Settings settings, SpellEngine engine, PersonalD
                 Touch();
                 continue;
             }
+            if (item is WorkItem.Retry retry && _waiting.Remove(retry.Id, out var waited)) item = waited;
             switch (item)
             {
                 case WorkItem.Key key:
@@ -408,7 +441,7 @@ internal sealed class Corrector(Settings settings, SpellEngine engine, PersonalD
         if (Native.GetForegroundWindow() != _window || _buffer.PlanCapital(item.Position) is not { } edit) return;
         if (!_hook.TryType(edit, _sequence))
         {
-            _queue.Add(item);
+            Later(item);
             return;
         }
         _buffer.CommitCapital(item.Position);
@@ -469,11 +502,11 @@ internal sealed class Corrector(Settings settings, SpellEngine engine, PersonalD
         if (!_hook.TryType(edit, _sequence, smartSpace: smartSpace, canUndo: automatic && !replacement.Any(char.IsSurrogate)))
         {
             // Você digitou algo no meio tempo: processa essas teclas e tenta de novo, para a conta fechar
-            _queue.Add(item);
+            Later(item);
             return;
         }
         _buffer.Commit(word, replacement, keepSpace);
-        _rewrites.Changed(word, replacement);
+        Moved(word, replacement);
         var corrected = word with { Text = replacement };
         _justCorrected = corrected;
         if (automatic)
@@ -497,11 +530,11 @@ internal sealed class Corrector(Settings settings, SpellEngine engine, PersonalD
         if (_buffer.Plan(item.Word, item.Original, keepSpace: true) is not { } edit) return;
         if (!_hook.TryType(edit, _sequence))
         {
-            _queue.Add(item); // você já digitou a próxima letra: processa e tenta de novo
+            Later(item); // você já digitou a próxima letra: processa e tenta de novo
             return;
         }
         _buffer.Commit(item.Word, item.Original, keepSpace: true);
-        _rewrites.Changed(item.Word, item.Original);
+        Moved(item.Word, item.Original);
         var original = item.Word with { Text = item.Original };
         if (item.ByUser) _kept = original; // a frase é olhada de novo a cada palavra: esta já está decidida
         _justCorrected = original;

@@ -131,6 +131,9 @@ internal static class Program
             Check("desfazer a vírgula", "Oi , tudo ", () => { Type("oi ,", 60); Thread.Sleep(500); Press(Keys.Back); Type(" tudo ", 60); });
             foreach (int delay in new[] { 90, 25 })
                 Check($"pontuação sobrando, {delay} ms", "Sério? Nossa! Fui lá, vi tudo. Bom... ok ", () => Type("serio ? nossa ! fui la,, vi  tudo . bom... ok ", delay));
+            // Sem pausa nenhuma: várias correções ficam na fila ao mesmo tempo
+            for (int i = 1; i <= 6; i++)
+                Check($"correções empilhadas ({i})", "Vi tudo. Bom, não é isso. Ele já chegou? Sim. ", () => Type("vi  tudo . bom , nao e isso . ele ja chego ? sim . ", 12));
             Check("pontuação de propósito", "Oi :) ok ;) usa .net    aqui ", () => Type("oi :) ok ;) usa .net    aqui ", 50));
             foreach (int delay in new[] { 90, 25 })
                 Check($"e ou é, {delay} ms", "Acho que não é isso, o jogo é muito bom e a loja também. Onde você está? ", () => Type("acho que nao e isso, o jogo e muito bom e a loja tambem. onde voce esta? ", delay));
