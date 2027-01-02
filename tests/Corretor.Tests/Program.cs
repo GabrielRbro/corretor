@@ -562,6 +562,9 @@ foreach (var (text, right) in new[]
     string got = Punctuation.Find(text) is { } fix ? text[..fix.Index] + fix.Right + text[(fix.Index + fix.Typed.Length)..] : "-";
     Equal($"pontuação: [{text}]", right == text ? "-" : right, got);
 }
+var loose = new TypingBuffer();
+foreach (char c in "oi,  tudo ") loose.Process(KeyInput.Of(c));
+Equal("espaço no meio do texto pode ser trocado", "True", loose.Contains(new TypedWord("  ", true, 3)).ToString());
 // A frase decide entre formas que existem
 foreach (string line in """
     a casa dela e linda:é

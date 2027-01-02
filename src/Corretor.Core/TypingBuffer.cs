@@ -194,7 +194,7 @@ public sealed class TypingBuffer
 
         // "casa" que virou "casaco" não é mais a mesma palavra
         int end = (int)index + word.Text.Length;
-        return end < _text.Length && char.IsLetter(_text[end]) ? -1 : (int)index;
+        return end < _text.Length && char.IsLetter(_text[end]) && char.IsLetter(_text[end - 1]) ? -1 : (int)index;
     }
 
     public IReadOnlyList<TypedWord> Process(KeyInput key)

@@ -268,14 +268,18 @@ internal sealed class Corrector(Settings settings, SpellEngine engine, PersonalD
     /// <summary>"até as 12:00": a hora mostra que o "as" lá atrás era "às".</summary>
     private void LookBehind(bool ended, bool closed, bool canSuggest, char closer = ' ', bool certain = false)
     {
-        if (_current is not null) return; // já há uma sugestão para o que você acabou de digitar
         var (text, start) = _buffer.Behind(ended);
         if (engine.InHindsight(text, closed, closer, certain) is not { } fix || certain && !fix.IsSure) return;
         var word = new TypedWord(fix.Word, true, start + fix.Index);
         if (word == _justCorrected || word == _kept) return;
+        // Já há uma sugestão na tela: só passa por cima se for para resolver a mesma palavra de vez
+        if (_current is { } shown && !(AutoCorrect && fix.IsSure && shown.Word.Position == word.Position)) return;
 
         if (AutoCorrect && fix.IsSure)
+        {
+            HidePopup();
             Apply(new WorkItem.Apply(word, fix.Rights[0], Automatic: true, RefusalKey: fix.Key));
+        }
         else if (canSuggest && !TypedMore())
             Show(word, fix.Rights, touched: false, behind: fix);
     }
