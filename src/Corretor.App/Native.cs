@@ -112,6 +112,10 @@ internal static class Native
     [DllImport("kernel32")] public static extern nint GetCurrentProcess();
     [DllImport("kernel32")] public static extern bool SetProcessWorkingSetSize(nint process, nint min, nint max);
 
+    public const uint WM_SETREDRAW = 0x0B, RDW_INVALIDATE = 1, RDW_ERASE = 4, RDW_ALLCHILDREN = 0x80, RDW_UPDATENOW = 0x100, RDW_FRAME = 0x400;
+    [DllImport("user32")] public static extern nint SendMessageW(nint hwnd, uint msg, nint wParam, nint lParam);
+    [DllImport("user32")] public static extern bool RedrawWindow(nint hwnd, nint rect, nint region, uint flags);
+
     // Digitar em nome do usuário
 
     public const uint KEYEVENTF_EXTENDEDKEY = 1, KEYEVENTF_KEYUP = 2, KEYEVENTF_UNICODE = 4;

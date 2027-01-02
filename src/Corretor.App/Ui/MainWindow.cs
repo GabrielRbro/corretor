@@ -14,6 +14,7 @@ internal sealed class MainWindow : Form
     private readonly AppContextData _app;
     private readonly Theme _theme = Theme.Current;
     private readonly Panel _content;
+    private bool _rebuilding;
 
     public MainWindow(AppContextData app)
     {
@@ -69,12 +70,36 @@ internal sealed class MainWindow : Form
     private int Px(int value) => LogicalToDeviceUnits(value);
     private Size Px(int w, int h) => LogicalToDeviceUnits(new Size(w, h));
 
-    private void Navigate(Action show)
+    private void Navigate(Action show) => Rebuild(() =>
     {
-        _content.SuspendLayout();
         while (_content.Controls.Count > 0) _content.Controls[0].Dispose();
         show();
-        _content.ResumeLayout();
+    });
+
+    /// <summary>
+    /// Troca o que está na página de uma vez. Sem isto, cada controle novo aparece por um instante no canto,
+    /// no tamanho padrão, antes de ir para o lugar dele.
+    /// </summary>
+    private void Rebuild(Action change)
+    {
+        if (_rebuilding) { change(); return; } // quem começou é que mostra
+        _rebuilding = true;
+        var panel = _content;
+        bool visible = panel.IsHandleCreated;
+        if (visible) Native.SendMessageW(panel.Handle, Native.WM_SETREDRAW, 0, 0);
+        panel.SuspendLayout();
+        try { change(); }
+        finally
+        {
+            _rebuilding = false;
+            panel.ResumeLayout(performLayout: true);
+            if (visible)
+            {
+                Native.SendMessageW(panel.Handle, Native.WM_SETREDRAW, 1, 0);
+                Native.RedrawWindow(panel.Handle, 0, 0,
+                    Native.RDW_INVALIDATE | Native.RDW_ERASE | Native.RDW_FRAME | Native.RDW_ALLCHILDREN | Native.RDW_UPDATENOW);
+            }
+        }
     }
 
     /// <summary>Monta a página de cima para baixo. Um item com Dock.Fill ocupa o que sobrar.</summary>
@@ -438,7 +463,7 @@ internal sealed class MainWindow : Form
         }
 
         var remove = new FlatButton(_theme, "Remover regra", Remove);
-        list.SelectionChanged += () => { remove.Enabled = Chosen().Count > 0; ShowEditor(); };
+        list.SelectionChanged += () => { remove.Enabled = Chosen().Count > 0; Rebuild(ShowEditor); };
         editor.Layout += (_, _) => Fit();
         list.DeletePressed += Remove;
         Stack("Regras por app", Note("Escolha um app da lista para mudar como ele se comporta ali. Para incluir outro, abra a lista dos que estão abertos agora ou digite o nome."),

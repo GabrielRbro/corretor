@@ -1,2 +1,2 @@
-0.14.0
-Entende muito melhor a frase: "e" ou "é", "a" ou "há", "manda" ou "mandar", "fico" ou "ficou". Também arruma espaço antes de . ? e !, e espaços, vírgulas e pontos repetidos.
+0.14.1
+A janela não pisca mais ao trocar de página.

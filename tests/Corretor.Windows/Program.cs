@@ -18,13 +18,14 @@ internal static class Program
     {
         Console.OutputEncoding = Encoding.UTF8;
         bool measure = args[0] == "--medir";
+        bool film = args[0] == "--filmar";
         _exe = Path.GetFullPath(args[^1]);
         _box = new TextBox { Multiline = true, Dock = DockStyle.Fill, Font = new Font("Segoe UI", 12), AcceptsTab = true };
         _form = new Form { Text = "Teste", ClientSize = new Size(900, 400), TopMost = true };
         _form.Controls.Add(_box);
         _form.Shown += (_, _) => new Thread(() =>
         {
-            try { if (measure) Measure(); else Run(); }
+            try { if (film) Film(strict: args[^2] == "limpo"); else if (measure) Measure(); else Run(); }
             catch (Exception e) { Console.WriteLine(e); _failures++; }
             _form.BeginInvoke(_form.Close);
         }) { IsBackground = true }.Start();
@@ -65,6 +66,61 @@ internal static class Program
             app.Refresh();
             Console.WriteLine($"memória depois de usar: {app.PrivateMemorySize64 >> 20} MB reservada, {app.WorkingSet64 >> 20} MB em uso");
         }
+    }
+
+    /// <summary>
+    /// Troca de página na janela do Corretor fotografando sem parar. Procura um quadro que não é nem a página
+    /// antiga nem a nova: um pedaço fora do lugar que aparece e some.
+    /// </summary>
+    private static void Film(bool strict)
+    {
+        Directory.CreateDirectory(Data);
+        foreach (string file in Directory.GetFiles(Data)) File.Delete(file);
+        File.WriteAllText(Path.Combine(Data, "config.json"), """{ "AutoUpdate": false }""");
+        _form.Invoke(() => _form.WindowState = FormWindowState.Minimized);
+        using var process = new Running(Process.Start(_exe));
+        Thread.Sleep(10_000);
+        nint window = Process.GetProcessesByName("Corretor").Single().MainWindowHandle;
+        var origin = new Point();
+        ClientToScreen(window, ref origin);
+        SetForegroundWindow(window);
+        // O canto da página, onde os controles nascem: 200 x 100 a partir da barra lateral de 200
+        var corner = new Rectangle(origin.X + 201, origin.Y + 1, 198, 98);
+        int flashes = 0, frames = 0;
+        for (int round = 0; round < 5; round++)
+            for (int page = 0; page < 8; page++)
+            {
+                var shots = new List<byte[]>();
+                bool done = false;
+                var camera = new Thread(() => { while (!done) shots.Add(Shoot(corner)); }) { Priority = ThreadPriority.AboveNormal };
+                camera.Start();
+                Thread.Sleep(60);
+                SetCursorPos(origin.X + 100, origin.Y + 18 + 19 + page * 38);
+                mouse_event(2, 0, 0, 0, 0);
+                mouse_event(4, 0, 0, 0, 0);
+                Thread.Sleep(450);
+                done = true;
+                camera.Join();
+                frames += shots.Count;
+                // O título fica sempre no mesmo lugar; o fundo do canto só muda se algo apareceu por cima
+                static int Edge(byte[] s) => Enumerable.Range(0, 198).Count(x => s[x * 4] != s[0] || s[(97 * 198 + x) * 4] != s[0]);
+                int before = Edge(shots[0]), after = Edge(shots[^1]);
+                int odd = shots.Count(s => Edge(s) > Math.Max(before, after) + 20 || s[0] != shots[^1][0]);
+                if (odd > 0) flashes++;
+            }
+        Console.WriteLine($"{frames} fotos em 40 trocas de página: {flashes} com algo fora do lugar");
+        if (strict && flashes > 0) _failures++;
+    }
+
+    private static byte[] Shoot(Rectangle area)
+    {
+        using var picture = new Bitmap(area.Width, area.Height);
+        using (var g = Graphics.FromImage(picture)) g.CopyFromScreen(area.Location, Point.Empty, area.Size);
+        var data = picture.LockBits(new Rectangle(Point.Empty, area.Size), System.Drawing.Imaging.ImageLockMode.ReadOnly, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+        var bytes = new byte[area.Width * area.Height * 4];
+        Marshal.Copy(data.Scan0, bytes, 0, bytes.Length);
+        picture.UnlockBits(data);
+        return bytes;
     }
 
     // Como um jogo em janela sem bordas: cobre o monitor inteiro, sem estar maximizado
@@ -350,6 +406,7 @@ internal static class Program
 
     [DllImport("user32")] private static extern void keybd_event(byte vk, byte scan, uint flags, nuint extra);
     [DllImport("user32")] private static extern void mouse_event(uint flags, int x, int y, uint data, nuint extra);
+    [DllImport("user32")] private static extern bool ClientToScreen(nint hwnd, ref Point point);
     [DllImport("user32")] private static extern bool SetCursorPos(int x, int y);
     [DllImport("user32")] private static extern uint MapVirtualKeyW(uint code, uint type);
     [DllImport("user32", CharSet = CharSet.Unicode)] private static extern short VkKeyScanExW(char c, nint layout);

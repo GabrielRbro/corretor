@@ -45,6 +45,12 @@ jobs:
           Expand-Archive publicada.zip publicada
           'PUBLICADA'; dotnet run -c Release --project tests/Corretor.Windows -- --medir publicada/Corretor.exe
           'NOVA'; dotnet run -c Release --project tests/Corretor.Windows -- --medir publicado/Corretor.exe
+      - name: Filmar a troca de páginas
+        shell: pwsh
+        run: |
+          'PUBLICADA'; dotnet run -c Release --project tests/Corretor.Windows -- --filmar livre publicada/Corretor.exe
+          'NOVA'; dotnet run -c Release --project tests/Corretor.Windows -- --filmar limpo publicado/Corretor.exe
+          if ($LASTEXITCODE) { throw 'Algo pisca ao trocar de pagina' }
       - name: Instalar, abrir e desinstalar
         shell: pwsh
         run: |
