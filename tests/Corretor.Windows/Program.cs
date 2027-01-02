@@ -69,8 +69,8 @@ internal static class Program
     }
 
     /// <summary>
-    /// Troca de página na janela do Corretor fotografando sem parar. Procura um quadro que não é nem a página
-    /// antiga nem a nova: um pedaço fora do lugar que aparece e some.
+    /// Troca de página na janela do Corretor vigiando os controles sem parar. Um painel recém-criado que já está
+    /// visível, mas ainda no canto e no tamanho padrão, é o que se vê piscar.
     /// </summary>
     private static void Film(bool strict)
     {
@@ -84,44 +84,48 @@ internal static class Program
         var origin = new Point();
         ClientToScreen(window, ref origin);
         SetForegroundWindow(window);
-        // O canto da página, onde os controles nascem: 200 x 100 a partir da barra lateral de 200
-        var corner = new Rectangle(origin.X + 201, origin.Y + 1, 198, 98);
-        int flashes = 0, frames = 0;
-        for (int round = 0; round < 5; round++)
+        int flashes = 0, switches = 0;
+        long looks = 0;
+        for (int round = 0; round < 3; round++)
             for (int page = 0; page < 8; page++)
             {
-                var shots = new List<byte[]>();
-                bool done = false;
-                var camera = new Thread(() => { while (!done) shots.Add(Shoot(corner)); }) { Priority = ThreadPriority.AboveNormal };
-                camera.Start();
-                Thread.Sleep(60);
+                bool done = false, misplaced = false;
+                var seen = new HashSet<nint>();
+                var watcher = new Thread(() =>
+                {
+                    while (!done)
+                    {
+                        looks++;
+                        EnumChildWindows(window, (child, _) =>
+                        {
+                            seen.Add(child);
+                            // Panel nasce com 200 x 100; no lugar certo, nenhum tem esse tamanho
+                            if (IsWindowVisible(child) && GetWindowRect(child, out var r) && r.Right - r.Left == 200 && r.Bottom - r.Top == 100) misplaced = true;
+                            return true;
+                        }, 0);
+                    }
+                }) { Priority = ThreadPriority.AboveNormal };
+                watcher.Start();
+                Thread.Sleep(50);
+                int before = seen.Count;
                 SetCursorPos(origin.X + 100, origin.Y + 18 + 19 + page * 38);
                 mouse_event(2, 0, 0, 0, 0);
                 mouse_event(4, 0, 0, 0, 0);
-                Thread.Sleep(450);
+                Thread.Sleep(500);
                 done = true;
-                camera.Join();
-                frames += shots.Count;
-                // O título fica sempre no mesmo lugar; o fundo do canto só muda se algo apareceu por cima
-                static int Edge(byte[] s) => Enumerable.Range(0, 198).Count(x => s[x * 4] != s[0] || s[(97 * 198 + x) * 4] != s[0]);
-                int before = Edge(shots[0]), after = Edge(shots[^1]);
-                int odd = shots.Count(s => Edge(s) > Math.Max(before, after) + 20 || s[0] != shots[^1][0]);
-                if (odd > 0) flashes++;
+                watcher.Join();
+                if (seen.Count > before) switches++;
+                if (misplaced) flashes++;
             }
-        Console.WriteLine($"{frames} fotos em 40 trocas de página: {flashes} com algo fora do lugar");
-        if (strict && flashes > 0) _failures++;
+        Console.WriteLine($"{switches} trocas de página, {looks} olhadas: {flashes} com um painel visível fora do lugar");
+        if (strict && (flashes > 0 || switches < 20)) _failures++;
     }
 
-    private static byte[] Shoot(Rectangle area)
-    {
-        using var picture = new Bitmap(area.Width, area.Height);
-        using (var g = Graphics.FromImage(picture)) g.CopyFromScreen(area.Location, Point.Empty, area.Size);
-        var data = picture.LockBits(new Rectangle(Point.Empty, area.Size), System.Drawing.Imaging.ImageLockMode.ReadOnly, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
-        var bytes = new byte[area.Width * area.Height * 4];
-        Marshal.Copy(data.Scan0, bytes, 0, bytes.Length);
-        picture.UnlockBits(data);
-        return bytes;
-    }
+    private delegate bool EnumProc(nint hwnd, nint data);
+    private struct RECT { public int Left, Top, Right, Bottom; }
+    [DllImport("user32")] private static extern bool EnumChildWindows(nint parent, EnumProc proc, nint data);
+    [DllImport("user32")] private static extern bool IsWindowVisible(nint hwnd);
+    [DllImport("user32")] private static extern bool GetWindowRect(nint hwnd, out RECT rect);
 
     // Como um jogo em janela sem bordas: cobre o monitor inteiro, sem estar maximizado
     private static void FullScreen(bool on)

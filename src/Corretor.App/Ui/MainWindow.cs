@@ -72,8 +72,10 @@ internal sealed class MainWindow : Form
 
     private void Navigate(Action show) => Rebuild(() =>
     {
+        _content.SuspendLayout();
         while (_content.Controls.Count > 0) _content.Controls[0].Dispose();
         show();
+        _content.ResumeLayout();
     });
 
     /// <summary>
@@ -87,12 +89,10 @@ internal sealed class MainWindow : Form
         var panel = _content;
         bool visible = panel.IsHandleCreated;
         if (visible) Native.SendMessageW(panel.Handle, Native.WM_SETREDRAW, 0, 0);
-        panel.SuspendLayout();
         try { change(); }
         finally
         {
             _rebuilding = false;
-            panel.ResumeLayout(performLayout: true);
             if (visible)
             {
                 Native.SendMessageW(panel.Handle, Native.WM_SETREDRAW, 1, 0);
